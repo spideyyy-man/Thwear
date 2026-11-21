@@ -1,0 +1,529 @@
+{
+  "schema_version": "3.0",
+  "source": "research/phase3-taxonomy-spec/canonical_categories.json",
+  "generated_for": "apps/mobile",
+  "macro_categories": [
+    {
+      "id": 1,
+      "name": "upperwear",
+      "definition": "Garments worn on the upper body as a base/mid layer, next to or near the torso."
+    },
+    {
+      "id": 2,
+      "name": "bottomwear",
+      "definition": "Garments worn on the lower body covering waist to legs."
+    },
+    {
+      "id": 3,
+      "name": "outerwear",
+      "definition": "Garments worn as an outer layer over upperwear, typically removable indoors."
+    },
+    {
+      "id": 4,
+      "name": "one_piece",
+      "definition": "Single garments covering both upper and lower body in one piece (Western silhouettes)."
+    },
+    {
+      "id": 5,
+      "name": "traditional_ethnic",
+      "definition": "Indian / South Asian traditional garments. Kept as a dedicated branch; NOT interchangeable with Western look-alikes."
+    },
+    {
+      "id": 6,
+      "name": "footwear",
+      "definition": "Items worn on the feet."
+    },
+    {
+      "id": 7,
+      "name": "accessories",
+      "definition": "Non-garment wearable items and carried items that complete an outfit."
+    }
+  ],
+  "classes": [
+    {
+      "id": 101,
+      "macro_category_id": 1,
+      "parent_category": "upperwear",
+      "name": "t_shirt",
+      "scope": "initial"
+    },
+    {
+      "id": 102,
+      "macro_category_id": 1,
+      "parent_category": "upperwear",
+      "name": "polo",
+      "scope": "initial"
+    },
+    {
+      "id": 103,
+      "macro_category_id": 1,
+      "parent_category": "upperwear",
+      "name": "casual_shirt",
+      "scope": "initial"
+    },
+    {
+      "id": 104,
+      "macro_category_id": 1,
+      "parent_category": "upperwear",
+      "name": "formal_shirt",
+      "scope": "initial"
+    },
+    {
+      "id": 105,
+      "macro_category_id": 1,
+      "parent_category": "upperwear",
+      "name": "blouse_top",
+      "scope": "initial"
+    },
+    {
+      "id": 106,
+      "macro_category_id": 1,
+      "parent_category": "upperwear",
+      "name": "tank_camisole",
+      "scope": "initial"
+    },
+    {
+      "id": 107,
+      "macro_category_id": 1,
+      "parent_category": "upperwear",
+      "name": "crop_top",
+      "scope": "initial"
+    },
+    {
+      "id": 108,
+      "macro_category_id": 1,
+      "parent_category": "upperwear",
+      "name": "sweater_pullover",
+      "scope": "initial"
+    },
+    {
+      "id": 109,
+      "macro_category_id": 1,
+      "parent_category": "upperwear",
+      "name": "sweatshirt_hoodie",
+      "scope": "initial"
+    },
+    {
+      "id": 201,
+      "macro_category_id": 2,
+      "parent_category": "bottomwear",
+      "name": "jeans",
+      "scope": "initial"
+    },
+    {
+      "id": 202,
+      "macro_category_id": 2,
+      "parent_category": "bottomwear",
+      "name": "trousers_formal",
+      "scope": "initial"
+    },
+    {
+      "id": 203,
+      "macro_category_id": 2,
+      "parent_category": "bottomwear",
+      "name": "chinos",
+      "scope": "initial"
+    },
+    {
+      "id": 204,
+      "macro_category_id": 2,
+      "parent_category": "bottomwear",
+      "name": "shorts",
+      "scope": "initial"
+    },
+    {
+      "id": 205,
+      "macro_category_id": 2,
+      "parent_category": "bottomwear",
+      "name": "joggers_trackpants",
+      "scope": "initial"
+    },
+    {
+      "id": 206,
+      "macro_category_id": 2,
+      "parent_category": "bottomwear",
+      "name": "leggings",
+      "scope": "initial"
+    },
+    {
+      "id": 207,
+      "macro_category_id": 2,
+      "parent_category": "bottomwear",
+      "name": "skirt",
+      "scope": "initial"
+    },
+    {
+      "id": 208,
+      "macro_category_id": 2,
+      "parent_category": "bottomwear",
+      "name": "palazzo",
+      "scope": "custom"
+    },
+    {
+      "id": 301,
+      "macro_category_id": 3,
+      "parent_category": "outerwear",
+      "name": "jacket",
+      "scope": "initial"
+    },
+    {
+      "id": 302,
+      "macro_category_id": 3,
+      "parent_category": "outerwear",
+      "name": "blazer",
+      "scope": "initial"
+    },
+    {
+      "id": 303,
+      "macro_category_id": 3,
+      "parent_category": "outerwear",
+      "name": "coat_overcoat",
+      "scope": "initial"
+    },
+    {
+      "id": 304,
+      "macro_category_id": 3,
+      "parent_category": "outerwear",
+      "name": "puffer_winter_coat",
+      "scope": "initial"
+    },
+    {
+      "id": 305,
+      "macro_category_id": 3,
+      "parent_category": "outerwear",
+      "name": "cardigan",
+      "scope": "initial"
+    },
+    {
+      "id": 306,
+      "macro_category_id": 3,
+      "parent_category": "outerwear",
+      "name": "waistcoat_vest",
+      "scope": "initial"
+    },
+    {
+      "id": 307,
+      "macro_category_id": 3,
+      "parent_category": "outerwear",
+      "name": "raincoat",
+      "scope": "deferred"
+    },
+    {
+      "id": 401,
+      "macro_category_id": 4,
+      "parent_category": "one_piece",
+      "name": "dress",
+      "scope": "initial"
+    },
+    {
+      "id": 402,
+      "macro_category_id": 4,
+      "parent_category": "one_piece",
+      "name": "jumpsuit",
+      "scope": "initial"
+    },
+    {
+      "id": 403,
+      "macro_category_id": 4,
+      "parent_category": "one_piece",
+      "name": "romper",
+      "scope": "initial"
+    },
+    {
+      "id": 501,
+      "macro_category_id": 5,
+      "parent_category": "traditional_ethnic",
+      "name": "saree",
+      "scope": "custom"
+    },
+    {
+      "id": 502,
+      "macro_category_id": 5,
+      "parent_category": "traditional_ethnic",
+      "name": "blouse_choli",
+      "scope": "custom"
+    },
+    {
+      "id": 503,
+      "macro_category_id": 5,
+      "parent_category": "traditional_ethnic",
+      "name": "salwar_kameez",
+      "scope": "custom"
+    },
+    {
+      "id": 504,
+      "macro_category_id": 5,
+      "parent_category": "traditional_ethnic",
+      "name": "kurti",
+      "scope": "custom"
+    },
+    {
+      "id": 505,
+      "macro_category_id": 5,
+      "parent_category": "traditional_ethnic",
+      "name": "lehenga_choli",
+      "scope": "custom"
+    },
+    {
+      "id": 506,
+      "macro_category_id": 5,
+      "parent_category": "traditional_ethnic",
+      "name": "anarkali",
+      "scope": "custom"
+    },
+    {
+      "id": 507,
+      "macro_category_id": 5,
+      "parent_category": "traditional_ethnic",
+      "name": "sharara_gharara",
+      "scope": "custom"
+    },
+    {
+      "id": 508,
+      "macro_category_id": 5,
+      "parent_category": "traditional_ethnic",
+      "name": "dupatta",
+      "scope": "custom"
+    },
+    {
+      "id": 509,
+      "macro_category_id": 5,
+      "parent_category": "traditional_ethnic",
+      "name": "kurta",
+      "scope": "custom"
+    },
+    {
+      "id": 510,
+      "macro_category_id": 5,
+      "parent_category": "traditional_ethnic",
+      "name": "kurta_pyjama_set",
+      "scope": "custom"
+    },
+    {
+      "id": 511,
+      "macro_category_id": 5,
+      "parent_category": "traditional_ethnic",
+      "name": "sherwani",
+      "scope": "custom"
+    },
+    {
+      "id": 512,
+      "macro_category_id": 5,
+      "parent_category": "traditional_ethnic",
+      "name": "nehru_jacket",
+      "scope": "custom"
+    },
+    {
+      "id": 513,
+      "macro_category_id": 5,
+      "parent_category": "traditional_ethnic",
+      "name": "dhoti",
+      "scope": "custom"
+    },
+    {
+      "id": 514,
+      "macro_category_id": 5,
+      "parent_category": "traditional_ethnic",
+      "name": "lungi",
+      "scope": "custom"
+    },
+    {
+      "id": 515,
+      "macro_category_id": 5,
+      "parent_category": "traditional_ethnic",
+      "name": "churidar_pyjama",
+      "scope": "custom"
+    },
+    {
+      "id": 601,
+      "macro_category_id": 6,
+      "parent_category": "footwear",
+      "name": "sneakers",
+      "scope": "custom"
+    },
+    {
+      "id": 602,
+      "macro_category_id": 6,
+      "parent_category": "footwear",
+      "name": "casual_shoes",
+      "scope": "custom"
+    },
+    {
+      "id": 603,
+      "macro_category_id": 6,
+      "parent_category": "footwear",
+      "name": "formal_shoes",
+      "scope": "custom"
+    },
+    {
+      "id": 604,
+      "macro_category_id": 6,
+      "parent_category": "footwear",
+      "name": "loafers",
+      "scope": "custom"
+    },
+    {
+      "id": 605,
+      "macro_category_id": 6,
+      "parent_category": "footwear",
+      "name": "sandals",
+      "scope": "custom"
+    },
+    {
+      "id": 606,
+      "macro_category_id": 6,
+      "parent_category": "footwear",
+      "name": "slippers_flipflops",
+      "scope": "custom"
+    },
+    {
+      "id": 607,
+      "macro_category_id": 6,
+      "parent_category": "footwear",
+      "name": "heels",
+      "scope": "custom"
+    },
+    {
+      "id": 608,
+      "macro_category_id": 6,
+      "parent_category": "footwear",
+      "name": "flats",
+      "scope": "custom"
+    },
+    {
+      "id": 609,
+      "macro_category_id": 6,
+      "parent_category": "footwear",
+      "name": "boots",
+      "scope": "initial"
+    },
+    {
+      "id": 610,
+      "macro_category_id": 6,
+      "parent_category": "footwear",
+      "name": "sports_shoes",
+      "scope": "custom"
+    },
+    {
+      "id": 611,
+      "macro_category_id": 6,
+      "parent_category": "footwear",
+      "name": "ethnic_footwear",
+      "scope": "custom"
+    },
+    {
+      "id": 701,
+      "macro_category_id": 7,
+      "parent_category": "accessories",
+      "name": "handbag",
+      "scope": "initial"
+    },
+    {
+      "id": 702,
+      "macro_category_id": 7,
+      "parent_category": "accessories",
+      "name": "backpack",
+      "scope": "custom"
+    },
+    {
+      "id": 703,
+      "macro_category_id": 7,
+      "parent_category": "accessories",
+      "name": "wallet_clutch",
+      "scope": "initial"
+    },
+    {
+      "id": 704,
+      "macro_category_id": 7,
+      "parent_category": "accessories",
+      "name": "belt",
+      "scope": "initial"
+    },
+    {
+      "id": 705,
+      "macro_category_id": 7,
+      "parent_category": "accessories",
+      "name": "sunglasses",
+      "scope": "initial"
+    },
+    {
+      "id": 706,
+      "macro_category_id": 7,
+      "parent_category": "accessories",
+      "name": "eyeglasses",
+      "scope": "initial"
+    },
+    {
+      "id": 707,
+      "macro_category_id": 7,
+      "parent_category": "accessories",
+      "name": "watch",
+      "scope": "custom"
+    },
+    {
+      "id": 708,
+      "macro_category_id": 7,
+      "parent_category": "accessories",
+      "name": "cap_hat",
+      "scope": "initial"
+    },
+    {
+      "id": 709,
+      "macro_category_id": 7,
+      "parent_category": "accessories",
+      "name": "headwear_ethnic",
+      "scope": "custom"
+    },
+    {
+      "id": 710,
+      "macro_category_id": 7,
+      "parent_category": "accessories",
+      "name": "scarf_stole",
+      "scope": "initial"
+    },
+    {
+      "id": 711,
+      "macro_category_id": 7,
+      "parent_category": "accessories",
+      "name": "tie",
+      "scope": "initial"
+    },
+    {
+      "id": 712,
+      "macro_category_id": 7,
+      "parent_category": "accessories",
+      "name": "gloves",
+      "scope": "initial"
+    },
+    {
+      "id": 713,
+      "macro_category_id": 7,
+      "parent_category": "accessories",
+      "name": "socks",
+      "scope": "initial"
+    }
+  ],
+  "special_outcomes": [
+    {
+      "id": 900,
+      "macro_category_id": null,
+      "parent_category": "special",
+      "name": "other",
+      "scope": "special"
+    },
+    {
+      "id": 901,
+      "macro_category_id": null,
+      "parent_category": "special",
+      "name": "unknown",
+      "scope": "special"
+    },
+    {
+      "id": 902,
+      "macro_category_id": null,
+      "parent_category": "special",
+      "name": "not_visible",
+      "scope": "special"
+    }
+  ]
+}

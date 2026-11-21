@@ -1,0 +1,45 @@
+{
+  "expo": {
+    "name": "Wardrobe OS",
+    "slug": "wardrobe-os",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "scheme": "wardrobeos",
+    "userInterfaceStyle": "automatic",
+    "android": {
+      "package": "com.wardrobeos.app",
+      "adaptiveIcon": {
+        "backgroundColor": "#0E0E12"
+      },
+      "permissions": [
+        "CAMERA",
+        "READ_MEDIA_IMAGES"
+      ]
+    },
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.wardrobeos.app"
+    },
+    "plugins": [
+      "expo-router",
+      "expo-sqlite",
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Wardrobe OS uses the camera to photograph your garments."
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Wardrobe OS imports garment photos from your gallery."
+        }
+      ],
+      "expo-asset",
+      "expo-font"
+    ],
+    "experiments": {
+      "typedRoutes": true
+    }
+  }
+}
