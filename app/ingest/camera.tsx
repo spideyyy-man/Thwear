@@ -1,0 +1,183 @@
+import React, { useRef, useState } from 'react';
+import { Alert, Linking, Pressable, View } from 'react-native';
+import { Image } from 'expo-image';
+import { CameraView, useCameraPermissions, type CameraType } from 'expo-camera';
+import { Ionicons } from '@expo/vector-icons';
+import { useRouter } from 'expo-router';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { AppText, Button } from '../../src/components/ui';
+import { radius, spacing, useTheme } from '../../src/theme';
+import { pushCapturedPhotos, type CapturedPhoto } from '../../src/features/ingestion/cameraBuffer';
+
+/**
+ * Full-screen integrated camera. Live preview -> capture -> review (retake / use)
+ * -> accepted shots collect in a session tray -> Done hands the whole session to
+ * the ingest review grid via the camera buffer. No detection runs here.
+ */
+export default function CameraScreen() {
+  const t = useTheme();
+  const router = useRouter();
+  const [permission, requestPermission] = useCameraPermissions();
+  const cameraRef = useRef<CameraView>(null);
+  const [facing, setFacing] = useState<CameraType>('back');
+  const [busy, setBusy] = useState(false);
+  const [review, setReview] = useState<CapturedPhoto | null>(null);
+  const [session, setSession] = useState<CapturedPhoto[]>([]);
+
+  // --- Permission states -------------------------------------------------
+  if (!permission) {
+    return (
+      <SafeAreaView style={{ flex: 1, backgroundColor: '#000' }}>
+        <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
+          <AppText variant="body" color="#fff">Preparing camera…</AppText>
+        </View>
+      </SafeAreaView>
+    );
+  }
+
+  if (!permission.granted) {
+    return (
+      <SafeAreaView style={{ flex: 1, backgroundColor: t.bg }}>
+        <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: spacing.xl, gap: spacing.lg }}>
+          <Ionicons name="camera-outline" size={48} color={t.muted} />
+          <AppText variant="heading" style={{ textAlign: 'center' }}>Camera access needed</AppText>
+          <AppText variant="body" color={t.muted} style={{ textAlign: 'center' }}>
+            Wardrobe OS uses the camera to capture garment photos. Nothing leaves your device.
+          </AppText>
+          {permission.canAskAgain ? (
+            <Button title="Grant camera access" onPress={() => void requestPermission()} />
+          ) : (
+            <Button title="Open settings" onPress={() => void Linking.openSettings()} />
+          )}
+          <Button title="Back" variant="ghost" onPress={() => router.back()} />
+        </View>
+      </SafeAreaView>
+    );
+  }
+
+  // --- Actions -----------------------------------------------------------
+  async function capture() {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const photo = await cameraRef.current?.takePictureAsync({ quality: 0.8 });
+      if (photo?.uri) {
+        setReview({
+          uri: photo.uri,
+          width: photo.width ?? null,
+          height: photo.height ?? null,
+          source: 'camera',
+        });
+      }
+    } catch (e) {
+      Alert.alert('Capture failed', e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function useShot() {
+    if (!review) return;
+    setSession((prev) => [...prev, review]);
+    setReview(null);
+  }
+
+  function retake() {
+    setReview(null);
+  }
+
+  function done() {
+    pushCapturedPhotos(session);
+    router.back();
+  }
+
+  function cancel() {
+    if (session.length === 0) {
+      router.back();
+      return;
+    }
+    Alert.alert('Discard captures?', `You have ${session.length} photo${session.length === 1 ? '' : 's'} not yet added.`, [
+      { text: 'Keep capturing', style: 'cancel' },
+      { text: 'Discard', style: 'destructive', onPress: () => router.back() },
+    ]);
+  }
+
+  // --- Review of the just-captured shot ----------------------------------
+  if (review) {
+    return (
+      <SafeAreaView style={{ flex: 1, backgroundColor: '#000' }}>
+        <Image source={{ uri: review.uri }} style={{ flex: 1 }} contentFit="contain" />
+        <View style={{ flexDirection: 'row', gap: spacing.md, padding: spacing.lg }}>
+          <Button title="Retake" variant="secondary" onPress={retake} style={{ flex: 1 }} />
+          <Button title="Use photo" onPress={useShot} style={{ flex: 1 }} />
+        </View>
+      </SafeAreaView>
+    );
+  }
+
+  // --- Live camera -------------------------------------------------------
+  return (
+    <View style={{ flex: 1, backgroundColor: '#000' }}>
+      <CameraView ref={cameraRef} style={{ flex: 1 }} facing={facing} />
+
+      {/* Top bar */}
+      <SafeAreaView style={{ position: 'absolute', top: 0, left: 0, right: 0 }} edges={['top']}>
+        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', padding: spacing.lg }}>
+          <Pressable onPress={cancel} hitSlop={10} style={pillStyle}>
+            <Ionicons name="close" size={22} color="#fff" />
+          </Pressable>
+          <Pressable onPress={() => setFacing((f) => (f === 'back' ? 'front' : 'back'))} hitSlop={10} style={pillStyle}>
+            <Ionicons name="camera-reverse-outline" size={22} color="#fff" />
+          </Pressable>
+        </View>
+      </SafeAreaView>
+
+      {/* Bottom controls */}
+      <SafeAreaView style={{ position: 'absolute', bottom: 0, left: 0, right: 0 }} edges={['bottom']}>
+        <View style={{ padding: spacing.lg, gap: spacing.md }}>
+          {session.length > 0 ? (
+            <View style={{ flexDirection: 'row', gap: spacing.sm, alignItems: 'center' }}>
+              {session.slice(-5).map((p) => (
+                <Image key={p.uri} source={{ uri: p.uri }} style={{ width: 44, height: 44, borderRadius: radius.sm }} contentFit="cover" />
+              ))}
+              <AppText variant="caption" color="#fff">{session.length} captured</AppText>
+            </View>
+          ) : null}
+
+          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+            <View style={{ width: 96 }} />
+            <Pressable
+              onPress={capture}
+              disabled={busy}
+              hitSlop={12}
+              style={{
+                width: 72,
+                height: 72,
+                borderRadius: 36,
+                backgroundColor: busy ? 'rgba(255,255,255,0.4)' : '#fff',
+                borderWidth: 4,
+                borderColor: 'rgba(255,255,255,0.5)',
+              }}
+            />
+            <View style={{ width: 96, alignItems: 'flex-end' }}>
+              <Button
+                title={session.length > 0 ? `Done (${session.length})` : 'Done'}
+                variant={session.length > 0 ? 'primary' : 'ghost'}
+                onPress={done}
+              />
+            </View>
+          </View>
+        </View>
+      </SafeAreaView>
+    </View>
+  );
+}
+
+const pillStyle = {
+  backgroundColor: 'rgba(0,0,0,0.5)',
+  borderRadius: 999,
+  width: 40,
+  height: 40,
+  alignItems: 'center' as const,
+  justifyContent: 'center' as const,
+};
