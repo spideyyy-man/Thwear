@@ -152,6 +152,35 @@ async function main() {
   await gr.create({ id: noImgId, name: 'No image', created_at: nowIso(), updated_at: nowIso() });
   ok('removeWithImage returns null when the garment has no image', (await gr.removeWithImage(noImgId)).orphanImagePath === null);
 
+  // --- Storage accounting (migration v2): summed from the DB, not a per-file filesystem walk. ---
+  // Isolated DB so the sums are exact. Imported originals are owned by ingestion records (never
+  // deleted); manually-added originals by their garment; import-linked garments only reference an
+  // import original and must NOT be counted again.
+  const sdb = new NodeSqliteDB();
+  ok('migration v2 is the latest and adds garments.bytes', (await migrate(sdb)) === latest && latest >= 2);
+  const sIng = new IngestionRepository(sdb);
+  const sGr = new GarmentRepository(sdb);
+  const sCommon = { ...common };
+
+  ok('empty wardrobe: both storage sums are 0', (await sIng.totalOriginalBytes()) === 0 && (await sGr.totalOwnedImageBytes()) === 0);
+
+  await sIng.insert({ id: newId(), content_hash: 'S1', ...sCommon, bytes: 1000 });
+  await sIng.insert({ id: newId(), content_hash: 'S2', ...sCommon, bytes: 500 });
+  ok('imported originals sum by recorded bytes', (await sIng.totalOriginalBytes()) === 1500);
+
+  const manualId = newId();
+  await sGr.create({ id: manualId, name: 'Manual', image_path: '/o/m.jpg', bytes: 300, created_at: nowIso(), updated_at: nowIso() });
+  ok('a manual garment photo counts toward owned bytes', (await sGr.totalOwnedImageBytes()) === 300);
+
+  const srcIng = newId();
+  await sIng.insert({ id: srcIng, content_hash: 'S3', ...sCommon, bytes: 999 });
+  await sGr.create({ id: newId(), name: 'Linked', image_path: `/o/${srcIng}.jpg`, ingestion_id: srcIng, bytes: null, created_at: nowIso(), updated_at: nowIso() });
+  ok('import-linked garment is excluded from owned bytes (no double count)', (await sGr.totalOwnedImageBytes()) === 300);
+  ok('total storage = imported originals + owned originals', (await sIng.totalOriginalBytes()) + (await sGr.totalOwnedImageBytes()) === 999 + 1500 + 300);
+
+  await sGr.removeWithImage(manualId);
+  ok('deleting a manual garment drops its bytes from the sum (self-syncing)', (await sGr.totalOwnedImageBytes()) === 0);
+
   const pr = new PreferencesRepository(db);
   await pr.set('theme', 'dark');
   await pr.set('theme', 'light');

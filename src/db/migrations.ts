@@ -111,6 +111,15 @@ export const MIGRATIONS: Migration[] = [
       );
     `,
   },
+  {
+    version: 2,
+    name: 'garment_image_bytes',
+    // Size of the original photo a manually-added garment copied and OWNS, so storage usage can be
+    // summed from the DB instead of walking the filesystem. NULL for import-linked garments (their
+    // file is owned and counted by the ingestion record) and for any garment added before this
+    // migration. ALTER ADD COLUMN runs once, gated by user_version.
+    up: `ALTER TABLE garments ADD COLUMN bytes INTEGER;`,
+  },
 ];
 
 /** Apply pending migrations. Returns the resulting schema version. */

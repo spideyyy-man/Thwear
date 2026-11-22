@@ -7,11 +7,11 @@ export class GarmentRepository {
   async create(g: NewGarment): Promise<void> {
     await this.db.runAsync(
       `INSERT INTO garments
-         (id, class_id, name, color, notes, image_path, ingestion_id, available, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         (id, class_id, name, color, notes, image_path, ingestion_id, bytes, available, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         g.id, g.class_id ?? null, g.name, g.color ?? null, g.notes ?? null,
-        g.image_path ?? null, g.ingestion_id ?? null, g.available ?? 1, g.created_at, g.updated_at,
+        g.image_path ?? null, g.ingestion_id ?? null, g.bytes ?? null, g.available ?? 1, g.created_at, g.updated_at,
       ],
     );
   }
@@ -96,6 +96,20 @@ export class GarmentRepository {
 
   async count(): Promise<number> {
     const row = await this.db.getFirstAsync<{ n: number }>('SELECT COUNT(*) AS n FROM garments');
+    return row?.n ?? 0;
+  }
+
+  /**
+   * Total bytes of original photos OWNED by garments — manual adds, which copy their own file.
+   * Import-linked garments (`ingestion_id` set) only reference the ingestion original, which is
+   * summed by {@link IngestionRepository.totalOriginalBytes}, so they are excluded here to avoid
+   * double-counting. Self-syncing: deleting a garment drops its bytes from this sum automatically.
+   * (Rows added before the `bytes` migration have NULL bytes and are skipped by SUM.)
+   */
+  async totalOwnedImageBytes(): Promise<number> {
+    const row = await this.db.getFirstAsync<{ n: number }>(
+      'SELECT COALESCE(SUM(bytes), 0) AS n FROM garments WHERE ingestion_id IS NULL',
+    );
     return row?.n ?? 0;
   }
 
