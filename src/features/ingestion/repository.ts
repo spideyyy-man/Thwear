@@ -48,6 +48,17 @@ export class IngestionRepository {
     return row?.n ?? 0;
   }
 
+  /**
+   * Total bytes of all imported originals on disk. Ingestion records are never deleted, so this sum
+   * tracks the import-originals folder exactly, as an O(1) query instead of a per-file stat walk.
+   */
+  async totalOriginalBytes(): Promise<number> {
+    const row = await this.db.getFirstAsync<{ n: number }>(
+      'SELECT COALESCE(SUM(bytes), 0) AS n FROM ingestion_records',
+    );
+    return row?.n ?? 0;
+  }
+
   async countByStatus(): Promise<Record<string, number>> {
     const rows = await this.db.getAllAsync<{ detection_status: string; n: number }>(
       'SELECT detection_status, COUNT(*) AS n FROM ingestion_records GROUP BY detection_status',
