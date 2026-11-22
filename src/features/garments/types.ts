@@ -41,3 +41,17 @@ export interface MacroCount {
   parent_category: string | null;
   n: number;
 }
+
+export type GarmentSort = 'recent' | 'name' | 'category';
+
+export interface GarmentQuery {
+  /** Free text matched against name, colour and class name. */
+  search?: string;
+  /** Macro category id, or null/undefined for all categories. */
+  macroId?: number | null;
+  /** When true, only garments flagged available are returned. */
+  availableOnly?: boolean;
+  sort?: GarmentSort;
+  limit?: number;
+  offset?: number;
+}

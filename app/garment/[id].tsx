@@ -3,8 +3,9 @@ import { Alert, Switch, View } from 'react-native';
 import { Image } from 'expo-image';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useDb } from '../../src/providers/DatabaseProvider';
-import { AppText, Button, Card, LoadingView, Screen, TextField } from '../../src/components/ui';
+import { AppText, Button, Card, Chip, LoadingView, Screen, TextField } from '../../src/components/ui';
 import { ClassPicker } from '../../src/components/ClassPicker';
+import { ColorPicker, SEASONS } from '../../src/components/ColorPicker';
 import { radius, spacing, useTheme } from '../../src/theme';
 import { nowIso } from '../../src/services/ids';
 import { ImageService } from '../../src/services/images';
@@ -20,13 +21,18 @@ export default function GarmentDetailScreen() {
   const [name, setName] = useState('');
   const [classId, setClassId] = useState<number | null>(null);
   const [color, setColor] = useState('');
+  const [brand, setBrand] = useState('');
+  const [material, setMaterial] = useState('');
+  const [season, setSeason] = useState('');
   const [notes, setNotes] = useState('');
   const [available, setAvailable] = useState(true);
+  const [saving, setSaving] = useState(false);
 
   const load = useCallback(() => {
     let active = true;
     (async () => {
       const row = id ? await garments.getById(id) : null;
+      const attrs = id && row ? await garments.getAttributes(id) : {};
       if (!active) return;
       setG(row);
       setLoaded(true);
@@ -36,6 +42,9 @@ export default function GarmentDetailScreen() {
         setColor(row.color ?? '');
         setNotes(row.notes ?? '');
         setAvailable(row.available === 1);
+        setBrand(attrs.brand ?? '');
+        setMaterial(attrs.material ?? '');
+        setSeason(attrs.season ?? '');
       }
     })();
     return () => {
@@ -60,13 +69,22 @@ export default function GarmentDetailScreen() {
       Alert.alert('Name required', 'Give this garment a name.');
       return;
     }
-    await garments.update(
-      g!.id,
-      { name: name.trim(), class_id: classId, color: color.trim() || null, notes: notes.trim() || null, available: available ? 1 : 0 },
-      nowIso(),
-    );
-    Alert.alert('Saved', 'Garment updated.');
-    load();
+    setSaving(true);
+    try {
+      const ts = nowIso();
+      await garments.update(
+        g!.id,
+        { name: name.trim(), class_id: classId, color: color.trim() || null, notes: notes.trim() || null, available: available ? 1 : 0 },
+        ts,
+      );
+      await garments.setAttributes(g!.id, { brand: brand.trim(), material: material.trim(), season: season.trim() }, ts);
+      Alert.alert('Saved', 'Garment updated.');
+      load();
+    } catch (e) {
+      Alert.alert('Could not save', e instanceof Error ? e.message : String(e));
+    } finally {
+      setSaving(false);
+    }
   }
 
   function remove() {
@@ -98,18 +116,30 @@ export default function GarmentDetailScreen() {
 
       <Field label="Name"><TextField value={name} onChangeText={setName} /></Field>
       <Field label="Category"><ClassPicker value={classId} onChange={setClassId} /></Field>
-      <Field label="Colour"><TextField value={color} onChangeText={setColor} placeholder="e.g. navy" /></Field>
+      <Field label="Colour">
+        <ColorPicker value={color} onChange={setColor} />
+        <TextField value={color} onChangeText={setColor} placeholder="Or type a custom colour" />
+      </Field>
+      <Field label="Season">
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm }}>
+          {SEASONS.map((s) => (
+            <Chip key={s} label={s} selected={season === s} onPress={() => setSeason((prev) => (prev === s ? '' : s))} />
+          ))}
+        </View>
+      </Field>
+      <Field label="Brand"><TextField value={brand} onChangeText={setBrand} placeholder="Optional" /></Field>
+      <Field label="Material"><TextField value={material} onChangeText={setMaterial} placeholder="Optional" /></Field>
       <Field label="Notes"><TextField value={notes} onChangeText={setNotes} multiline placeholder="Optional" /></Field>
 
       <Card style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-        <View>
+        <View style={{ flex: 1, paddingRight: spacing.md }}>
           <AppText variant="body">Available</AppText>
           <AppText variant="caption" color={t.muted}>Unavailable garments stay in your closet but are flagged.</AppText>
         </View>
         <Switch value={available} onValueChange={setAvailable} trackColor={{ true: t.accent, false: t.border }} />
       </Card>
 
-      <Button title="Save changes" onPress={save} />
+      <Button title="Save changes" onPress={save} loading={saving} />
       <Button title="Delete garment" variant="danger" onPress={remove} />
     </Screen>
   );

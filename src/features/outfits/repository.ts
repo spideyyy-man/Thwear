@@ -9,8 +9,8 @@ export class OutfitRepository {
   async create(outfit: NewOutfit, garmentIds: string[]): Promise<void> {
     await this.db.withTransactionAsync(async () => {
       await this.db.runAsync(
-        'INSERT INTO outfits (id, name, notes, created_at, updated_at) VALUES (?, ?, ?, ?, ?)',
-        [outfit.id, outfit.name, outfit.notes ?? null, outfit.created_at, outfit.updated_at],
+        'INSERT INTO outfits (id, name, notes, occasion, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)',
+        [outfit.id, outfit.name, outfit.notes ?? null, outfit.occasion ?? null, outfit.created_at, outfit.updated_at],
       );
       for (const gid of garmentIds) {
         await this.db.runAsync(
@@ -25,11 +25,18 @@ export class OutfitRepository {
     return this.db.getAllAsync<Outfit>('SELECT * FROM outfits ORDER BY updated_at DESC, id DESC');
   }
 
-  /** Update an outfit's name/notes (garments are managed separately via add/removeGarment). */
-  async updateMeta(id: string, name: string, notes: string | null, updatedAt: string): Promise<void> {
-    await this.db.runAsync('UPDATE outfits SET name = ?, notes = ?, updated_at = ? WHERE id = ?', [
+  /** Update an outfit's name/notes/occasion (garments are managed separately via add/removeGarment). */
+  async updateMeta(
+    id: string,
+    name: string,
+    notes: string | null,
+    occasion: string | null,
+    updatedAt: string,
+  ): Promise<void> {
+    await this.db.runAsync('UPDATE outfits SET name = ?, notes = ?, occasion = ?, updated_at = ? WHERE id = ?', [
       name,
       notes,
+      occasion,
       updatedAt,
       id,
     ]);

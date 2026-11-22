@@ -1,5 +1,11 @@
 import type { SQLiteDB } from '../../db/port';
-import type { Garment, GarmentUpdate, MacroCount, NewGarment } from './types';
+import { newId } from '../../services/ids';
+import type { Garment, GarmentQuery, GarmentUpdate, MacroCount, NewGarment } from './types';
+
+/** Structured attribute keys stored in garment_attributes. The data model already supports these. */
+export const GARMENT_ATTRIBUTE_KEYS = ['brand', 'material', 'season'] as const;
+export type GarmentAttributeKey = (typeof GARMENT_ATTRIBUTE_KEYS)[number];
+export type GarmentAttributes = Partial<Record<GarmentAttributeKey, string>>;
 
 export class GarmentRepository {
   constructor(private readonly db: SQLiteDB) {}
@@ -14,6 +20,51 @@ export class GarmentRepository {
         g.image_path ?? null, g.ingestion_id ?? null, g.bytes ?? null, g.available ?? 1, g.created_at, g.updated_at,
       ],
     );
+  }
+
+  /** Create a garment and its structured attributes (brand/material/season) atomically. */
+  async createWithAttributes(g: NewGarment, attrs: GarmentAttributes): Promise<void> {
+    await this.db.withTransactionAsync(async () => {
+      await this.create(g);
+      await this.writeAttributes(g.id, attrs);
+    });
+  }
+
+  /** All structured attributes for a garment, as a key→value map (blank values are omitted). */
+  async getAttributes(garmentId: string): Promise<GarmentAttributes> {
+    const rows = await this.db.getAllAsync<{ key: string; value: string | null }>(
+      'SELECT key, value FROM garment_attributes WHERE garment_id = ?',
+      [garmentId],
+    );
+    const out: GarmentAttributes = {};
+    for (const r of rows) {
+      if (r.value != null && r.value !== '' && (GARMENT_ATTRIBUTE_KEYS as readonly string[]).includes(r.key)) {
+        out[r.key as GarmentAttributeKey] = r.value;
+      }
+    }
+    return out;
+  }
+
+  /** Replace the given attribute keys (a blank value clears that key). Atomic. */
+  async setAttributes(garmentId: string, attrs: GarmentAttributes, updatedAt?: string): Promise<void> {
+    await this.db.withTransactionAsync(async () => {
+      await this.writeAttributes(garmentId, attrs);
+      if (updatedAt) await this.db.runAsync('UPDATE garments SET updated_at = ? WHERE id = ?', [updatedAt, garmentId]);
+    });
+  }
+
+  /** Upsert-by-key, deleting any key whose value is blank. Call inside a transaction. */
+  private async writeAttributes(garmentId: string, attrs: GarmentAttributes): Promise<void> {
+    for (const key of Object.keys(attrs) as GarmentAttributeKey[]) {
+      await this.db.runAsync('DELETE FROM garment_attributes WHERE garment_id = ? AND key = ?', [garmentId, key]);
+      const value = (attrs[key] ?? '').trim();
+      if (value) {
+        await this.db.runAsync(
+          'INSERT INTO garment_attributes (id, garment_id, key, value) VALUES (?, ?, ?, ?)',
+          [newId(), garmentId, key, value],
+        );
+      }
+    }
   }
 
   async getById(id: string): Promise<Garment | null> {
@@ -45,6 +96,43 @@ export class GarmentRepository {
         WHERE g.name LIKE ? OR g.color LIKE ? OR c.name LIKE ?
         ORDER BY g.created_at DESC`,
       [like, like, like],
+    );
+  }
+
+  /**
+   * The Closet's one browse query: text search (name / colour / class), category filter and an
+   * availability filter all COMBINE (unlike the older mutually-exclusive search vs. listByMacro), with
+   * a chosen sort order — all pushed into SQL with LIMIT/OFFSET so it stays fast at thousands of rows.
+   */
+  async query(q: GarmentQuery = {}): Promise<Garment[]> {
+    const where: string[] = [];
+    const params: (string | number | null)[] = [];
+    const search = q.search?.trim();
+    if (search) {
+      const like = `%${search}%`;
+      where.push('(g.name LIKE ? OR g.color LIKE ? OR c.name LIKE ?)');
+      params.push(like, like, like);
+    }
+    if (q.macroId != null) {
+      where.push('c.macro_category_id = ?');
+      params.push(q.macroId);
+    }
+    if (q.availableOnly) where.push('g.available = 1');
+    const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
+    const order =
+      q.sort === 'name'
+        ? 'g.name COLLATE NOCASE ASC, g.created_at DESC'
+        : q.sort === 'category'
+          ? 'c.parent_category COLLATE NOCASE ASC, g.name COLLATE NOCASE ASC'
+          : 'g.created_at DESC, g.id DESC';
+    params.push(q.limit ?? 500, q.offset ?? 0);
+    return this.db.getAllAsync<Garment>(
+      `SELECT g.* FROM garments g
+         LEFT JOIN garment_classes c ON c.id = g.class_id
+         ${whereSql}
+        ORDER BY ${order}
+        LIMIT ? OFFSET ?`,
+      params,
     );
   }
 

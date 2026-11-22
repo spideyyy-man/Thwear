@@ -11,6 +11,9 @@ export interface ValidationResult {
 
 export const OUTFIT_NAME_MAX = 60;
 
+/** Suggested occasion tags for an outfit. Optional — an outfit can have no occasion. */
+export const OCCASIONS = ['Casual', 'Work', 'Formal', 'Sport', 'Party', 'Travel', 'Loungewear'] as const;
+
 export function validateOutfit(draft: OutfitDraft): ValidationResult {
   const errors: string[] = [];
   const name = draft.name?.trim() ?? '';

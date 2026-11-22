@@ -120,6 +120,14 @@ export const MIGRATIONS: Migration[] = [
     // migration. ALTER ADD COLUMN runs once, gated by user_version.
     up: `ALTER TABLE garments ADD COLUMN bytes INTEGER;`,
   },
+  {
+    version: 3,
+    name: 'outfit_occasion',
+    // Optional occasion tag for an outfit (Casual / Work / Formal / …). Additive and nullable, so
+    // every existing outfit keeps working with occasion left unset. ALTER ADD COLUMN runs once,
+    // gated by user_version — no data is touched or lost.
+    up: `ALTER TABLE outfits ADD COLUMN occasion TEXT;`,
+  },
 ];
 
 /** Apply pending migrations. Returns the resulting schema version. */
