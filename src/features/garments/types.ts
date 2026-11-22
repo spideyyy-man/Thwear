@@ -1,6 +1,7 @@
 export interface Garment {
   id: string;
   class_id: number | null;
+  /** Optional user label; '' when unnamed (column is NOT NULL). Display via garmentLabel(). */
   name: string;
   color: string | null;
   notes: string | null;
@@ -16,7 +17,7 @@ export interface Garment {
 export interface NewGarment {
   id: string;
   class_id?: number | null;
-  name: string;
+  name?: string;
   color?: string | null;
   notes?: string | null;
   image_path?: string | null;
@@ -40,4 +41,18 @@ export interface MacroCount {
   macro_category_id: number | null;
   parent_category: string | null;
   n: number;
+}
+
+export type GarmentSort = 'recent' | 'name' | 'category';
+
+export interface GarmentQuery {
+  /** Free text matched against name, colour and class name. */
+  search?: string;
+  /** Macro category id, or null/undefined for all categories. */
+  macroId?: number | null;
+  /** When true, only garments flagged available are returned. */
+  availableOnly?: boolean;
+  sort?: GarmentSort;
+  limit?: number;
+  offset?: number;
 }

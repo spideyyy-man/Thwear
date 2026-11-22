@@ -1,6 +1,11 @@
 import React from 'react';
 import {
+  AccessibilityInfo,
   ActivityIndicator,
+  Animated,
+  type DimensionValue,
+  KeyboardAvoidingView,
+  Platform,
   Pressable,
   ScrollView,
   StyleProp,
@@ -34,9 +39,18 @@ export function Screen({
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: t.bg }} edges={['top']}>
       {scroll ? (
-        <ScrollView contentContainerStyle={{ padding: padded ? spacing.lg : 0, gap: spacing.lg, paddingBottom: spacing.xxl }}>
-          {children}
-        </ScrollView>
+        // Keyboard-aware: inputs stay visible and the save button remains reachable when the keyboard
+        // opens (keyboardShouldPersistTaps lets a tap hit a button while the keyboard is up).
+        <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+          <ScrollView
+            keyboardShouldPersistTaps="handled"
+            keyboardDismissMode="on-drag"
+            showsVerticalScrollIndicator={false}
+            contentContainerStyle={{ padding: padded ? spacing.lg : 0, gap: spacing.lg, paddingBottom: spacing.xxl }}
+          >
+            {children}
+          </ScrollView>
+        </KeyboardAvoidingView>
       ) : (
         inner
       )}
@@ -111,7 +125,8 @@ export function Button({
       style={({ pressed }) => [
         {
           backgroundColor: bg,
-          opacity: disabled ? 0.5 : pressed ? 0.85 : 1,
+          opacity: disabled ? 0.5 : pressed ? 0.9 : 1,
+          transform: [{ scale: pressed && !disabled && !loading ? 0.98 : 1 }],
           paddingVertical: 14,
           paddingHorizontal: spacing.lg,
           borderRadius: radius.md,
@@ -309,6 +324,62 @@ export function TextField({
         minHeight: multiline ? 88 : 48,
         textAlignVertical: multiline ? 'top' : 'center',
       }}
+    />
+  );
+}
+
+/** True when the OS "reduce motion" accessibility setting is on, so we can skip looping animations. */
+export function useReducedMotion(): boolean {
+  const [reduced, setReduced] = React.useState(false);
+  React.useEffect(() => {
+    let active = true;
+    AccessibilityInfo.isReduceMotionEnabled?.()
+      .then((v) => active && setReduced(!!v))
+      .catch(() => {});
+    const sub = AccessibilityInfo.addEventListener?.('reduceMotionChanged', (v) => setReduced(!!v));
+    return () => {
+      active = false;
+      sub?.remove?.();
+    };
+  }, []);
+  return reduced;
+}
+
+/** A neutral placeholder block for loading states, with a subtle reduce-motion-aware opacity pulse. */
+export function Skeleton({
+  width = '100%',
+  height,
+  radius: r = radius.md,
+  style,
+}: {
+  width?: DimensionValue;
+  /** Optional — omit and drive the size from `style` (e.g. an aspectRatio square). */
+  height?: DimensionValue;
+  radius?: number;
+  style?: StyleProp<ViewStyle>;
+}) {
+  const t = useTheme();
+  const reduced = useReducedMotion();
+  const anim = React.useRef(new Animated.Value(0)).current;
+  React.useEffect(() => {
+    if (reduced) return;
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(anim, { toValue: 1, duration: 700, useNativeDriver: true }),
+        Animated.timing(anim, { toValue: 0, duration: 700, useNativeDriver: true }),
+      ]),
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [reduced, anim]);
+  const opacity = reduced ? 0.6 : anim.interpolate({ inputRange: [0, 1], outputRange: [0.4, 0.85] });
+  return (
+    <Animated.View
+      style={[
+        { width, borderRadius: r, backgroundColor: t.bgElevated, borderWidth: 1, borderColor: t.border, opacity },
+        height != null ? { height } : null,
+        style,
+      ]}
     />
   );
 }

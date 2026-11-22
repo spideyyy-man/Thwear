@@ -5,6 +5,8 @@ import type { SQLiteDB } from '../db/port';
 import { getDetectionProvider } from '../detection';
 import { IngestionRepository } from '../features/ingestion/repository';
 import { IngestionService } from '../features/ingestion/service';
+import { ImageService } from '../services/images';
+import { hashFile } from '../services/hash';
 import { GarmentRepository } from '../features/garments/repository';
 import { OutfitRepository } from '../features/outfits/repository';
 import { PreferencesRepository } from '../features/preferences/repository';
@@ -37,7 +39,7 @@ export function DatabaseProvider({ children }: { children: React.ReactNode }) {
         setValue({
           db,
           ingestion: new IngestionRepository(db),
-          ingestionService: new IngestionService(db, getDetectionProvider()),
+          ingestionService: new IngestionService(db, getDetectionProvider(), { hashFile, images: ImageService }),
           garments: new GarmentRepository(db),
           outfits: new OutfitRepository(db),
           prefs: new PreferencesRepository(db),

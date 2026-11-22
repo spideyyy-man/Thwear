@@ -4,6 +4,7 @@ export interface Outfit {
   id: string;
   name: string;
   notes: string | null;
+  occasion: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -16,6 +17,7 @@ export interface NewOutfit {
   id: string;
   name: string;
   notes?: string | null;
+  occasion?: string | null;
   created_at: string;
   updated_at: string;
 }

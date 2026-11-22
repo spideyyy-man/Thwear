@@ -1,5 +1,5 @@
-import React, { useRef, useState } from 'react';
-import { Alert, Linking, Pressable, View } from 'react-native';
+import React, { useEffect, useRef, useState } from 'react';
+import { Alert, BackHandler, Linking, Pressable, View } from 'react-native';
 import { Image } from 'expo-image';
 import { CameraView, useCameraPermissions, type CameraType } from 'expo-camera';
 import { Ionicons } from '@expo/vector-icons';
@@ -23,6 +23,22 @@ export default function CameraScreen() {
   const [busy, setBusy] = useState(false);
   const [review, setReview] = useState<CapturedPhoto | null>(null);
   const [session, setSession] = useState<CapturedPhoto[]>([]);
+
+  // Android hardware back: dismiss a review shot first, otherwise run the same guarded cancel as the
+  // close button (confirming before discarding unsaved captures) instead of silently popping the screen.
+  useEffect(() => {
+    const onBack = () => {
+      if (review) {
+        setReview(null);
+        return true;
+      }
+      cancel();
+      return true;
+    };
+    const sub = BackHandler.addEventListener('hardwareBackPress', onBack);
+    return () => sub.remove();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [review, session]);
 
   // --- Permission states -------------------------------------------------
   if (!permission) {
