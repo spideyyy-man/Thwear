@@ -29,7 +29,7 @@ npm run typecheck                                                     # -> clean
 ## Architecture
 Feature-based, layered, with a single swappable AI seam:
 
-- **UI** (`app/` routes + `src/components`) — presentation only.
+- **UI** (`app/` routes + `src/components`) — presentation only. The two unbounded browse lists (Closet grid, ingestion History) are virtualized with `FlatList` so only on-screen rows are mounted, keeping them smooth as the wardrobe grows.
 - **Providers** (`src/providers/DatabaseProvider`) — opens the DB, wires repositories/services via React context (`useDb()`).
 - **Features** (`src/features/*`) — repositories (SQL) + pure logic (`outfits/validation`, `ingestion/service`).
 - **DB port** (`src/db/port.ts`) — the one seam that keeps the data layer testable: `ExpoSQLiteAdapter` on device, a `node:sqlite` adapter in tests. Same SQL runs in both.
