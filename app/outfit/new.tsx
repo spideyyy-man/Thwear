@@ -10,6 +10,7 @@ import { radius, spacing, useTheme } from '../../src/theme';
 import { OCCASIONS, validateOutfit } from '../../src/features/outfits/validation';
 import { newId, nowIso } from '../../src/services/ids';
 import type { Garment } from '../../src/features/garments/types';
+import { garmentLabel } from '../../src/features/garments/display';
 
 export default function NewOutfitScreen() {
   const t = useTheme();
@@ -149,7 +150,7 @@ export default function NewOutfitScreen() {
                   </>
                 ) : null}
               </View>
-              <AppText variant="caption" numberOfLines={1} style={{ marginTop: 4 }}>{g.name}</AppText>
+              <AppText variant="caption" numberOfLines={1} style={{ marginTop: 4 }}>{garmentLabel(g)}</AppText>
             </Pressable>
           );
         })}

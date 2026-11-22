@@ -3,13 +3,15 @@ import { Alert, Switch, View } from 'react-native';
 import { Image } from 'expo-image';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useDb } from '../../src/providers/DatabaseProvider';
-import { AppText, Button, Card, Chip, LoadingView, Screen, TextField } from '../../src/components/ui';
+import { AppText, Button, Card, LoadingView, Screen, TextField } from '../../src/components/ui';
 import { ClassPicker } from '../../src/components/ClassPicker';
-import { ColorPicker, SEASONS } from '../../src/components/ColorPicker';
+import { ColorPicker } from '../../src/components/ColorPicker';
 import { radius, spacing, useTheme } from '../../src/theme';
 import { nowIso } from '../../src/services/ids';
 import { ImageService } from '../../src/services/images';
 import type { Garment } from '../../src/features/garments/types';
+import { garmentLabel } from '../../src/features/garments/display';
+import { validateGarment } from '../../src/features/garments/validation';
 
 export default function GarmentDetailScreen() {
   const t = useTheme();
@@ -23,7 +25,6 @@ export default function GarmentDetailScreen() {
   const [color, setColor] = useState('');
   const [brand, setBrand] = useState('');
   const [material, setMaterial] = useState('');
-  const [season, setSeason] = useState('');
   const [notes, setNotes] = useState('');
   const [available, setAvailable] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -44,7 +45,6 @@ export default function GarmentDetailScreen() {
         setAvailable(row.available === 1);
         setBrand(attrs.brand ?? '');
         setMaterial(attrs.material ?? '');
-        setSeason(attrs.season ?? '');
       }
     })();
     return () => {
@@ -65,8 +65,9 @@ export default function GarmentDetailScreen() {
   }
 
   async function save() {
-    if (name.trim().length === 0) {
-      Alert.alert('Name required', 'Give this garment a name.');
+    const check = validateGarment({ hasPhoto: g!.image_path != null, classId, color }, { requirePhoto: false });
+    if (!check.ok) {
+      Alert.alert('Almost there', check.errors.join('\n'));
       return;
     }
     setSaving(true);
@@ -77,7 +78,8 @@ export default function GarmentDetailScreen() {
         { name: name.trim(), class_id: classId, color: color.trim() || null, notes: notes.trim() || null, available: available ? 1 : 0 },
         ts,
       );
-      await garments.setAttributes(g!.id, { brand: brand.trim(), material: material.trim(), season: season.trim() }, ts);
+      // season is deliberately not passed: setAttributes only touches given keys, so stored seasons survive.
+      await garments.setAttributes(g!.id, { brand: brand.trim(), material: material.trim() }, ts);
       Alert.alert('Saved', 'Garment updated.');
       load();
     } catch (e) {
@@ -88,7 +90,7 @@ export default function GarmentDetailScreen() {
   }
 
   function remove() {
-    Alert.alert('Delete garment', `Delete “${g!.name}”? This removes it from any outfits too.`, [
+    Alert.alert('Delete garment', `Delete “${garmentLabel(g!)}”? This removes it from any outfits too.`, [
       { text: 'Cancel', style: 'cancel' },
       {
         text: 'Delete',
@@ -107,26 +109,23 @@ export default function GarmentDetailScreen() {
   return (
     <Screen scroll>
       {g.image_path ? (
-        <Image source={{ uri: g.image_path }} style={{ width: '100%', height: 260, borderRadius: radius.lg }} contentFit="cover" />
+        <Image
+          source={{ uri: g.image_path }}
+          style={{ width: '100%', aspectRatio: 3 / 4, borderRadius: radius.lg, backgroundColor: t.bgElevated }}
+          contentFit="contain"
+        />
       ) : (
         <Card style={{ alignItems: 'center', paddingVertical: spacing.xxl }}>
           <AppText variant="body" color={t.muted}>No photo</AppText>
         </Card>
       )}
 
-      <Field label="Name"><TextField value={name} onChangeText={setName} /></Field>
       <Field label="Category"><ClassPicker value={classId} onChange={setClassId} /></Field>
       <Field label="Colour">
         <ColorPicker value={color} onChange={setColor} />
         <TextField value={color} onChangeText={setColor} placeholder="Or type a custom colour" />
       </Field>
-      <Field label="Season">
-        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm }}>
-          {SEASONS.map((s) => (
-            <Chip key={s} label={s} selected={season === s} onPress={() => setSeason((prev) => (prev === s ? '' : s))} />
-          ))}
-        </View>
-      </Field>
+      <Field label="Name (optional)"><TextField value={name} onChangeText={setName} placeholder={garmentLabel({ name: '', color, class_id: classId })} /></Field>
       <Field label="Brand"><TextField value={brand} onChangeText={setBrand} placeholder="Optional" /></Field>
       <Field label="Material"><TextField value={material} onChangeText={setMaterial} placeholder="Optional" /></Field>
       <Field label="Notes"><TextField value={notes} onChangeText={setNotes} multiline placeholder="Optional" /></Field>

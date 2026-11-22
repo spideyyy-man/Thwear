@@ -87,5 +87,3 @@ export function ColorPicker({ value, onChange }: { value: string; onChange: (v: 
     </ScrollView>
   );
 }
-
-export const SEASONS = ['Spring', 'Summer', 'Autumn', 'Winter', 'All-season'] as const;

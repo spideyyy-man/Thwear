@@ -9,6 +9,7 @@ import { AppText, Badge, Button, Chip, EmptyState, ScreenHeader, Skeleton, TextF
 import { radius, spacing, useTheme } from '../../src/theme';
 import { MACRO_CATEGORIES, classById, prettyName } from '../../src/taxonomy/taxonomy';
 import type { Garment, GarmentSort } from '../../src/features/garments/types';
+import { garmentLabel } from '../../src/features/garments/display';
 
 const SORTS: { key: GarmentSort; label: string }[] = [
   { key: 'recent', label: 'Recent' },
@@ -188,7 +189,7 @@ export default function ClosetScreen() {
                     )}
                   </View>
                   <AppText variant="label" numberOfLines={1} style={{ marginTop: spacing.sm }}>
-                    {g.name}
+                    {garmentLabel(g)}
                   </AppText>
                   <AppText variant="caption" color={t.muted} numberOfLines={1} style={{ marginTop: 2 }}>
                     {g.class_id ? prettyName(classById(g.class_id)?.name ?? 'unknown') : 'Uncategorised'}

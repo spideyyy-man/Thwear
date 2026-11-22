@@ -2,7 +2,10 @@ import type { SQLiteDB } from '../../db/port';
 import { newId } from '../../services/ids';
 import type { Garment, GarmentQuery, GarmentUpdate, MacroCount, NewGarment } from './types';
 
-/** Structured attribute keys stored in garment_attributes. The data model already supports these. */
+/**
+ * Structured attribute keys stored in garment_attributes. `season` is no longer collected in the UI but
+ * stays readable so existing data survives and the field can return without a migration.
+ */
 export const GARMENT_ATTRIBUTE_KEYS = ['brand', 'material', 'season'] as const;
 export type GarmentAttributeKey = (typeof GARMENT_ATTRIBUTE_KEYS)[number];
 export type GarmentAttributes = Partial<Record<GarmentAttributeKey, string>>;
@@ -16,7 +19,7 @@ export class GarmentRepository {
          (id, class_id, name, color, notes, image_path, ingestion_id, bytes, available, created_at, updated_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
-        g.id, g.class_id ?? null, g.name, g.color ?? null, g.notes ?? null,
+        g.id, g.class_id ?? null, g.name?.trim() ?? '', g.color ?? null, g.notes ?? null,
         g.image_path ?? null, g.ingestion_id ?? null, g.bytes ?? null, g.available ?? 1, g.created_at, g.updated_at,
       ],
     );
@@ -121,7 +124,7 @@ export class GarmentRepository {
     const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
     const order =
       q.sort === 'name'
-        ? 'g.name COLLATE NOCASE ASC, g.created_at DESC'
+        ? "g.name = '' ASC, g.name COLLATE NOCASE ASC, g.created_at DESC" // unnamed garments last
         : q.sort === 'category'
           ? 'c.parent_category COLLATE NOCASE ASC, g.name COLLATE NOCASE ASC'
           : 'g.created_at DESC, g.id DESC';
