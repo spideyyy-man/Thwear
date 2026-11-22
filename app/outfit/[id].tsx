@@ -6,19 +6,24 @@ import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useDb } from '../../src/providers/DatabaseProvider';
 import {
   AppText,
+  Badge,
   Button,
   Card,
+  Chip,
   EmptyState,
   LoadingView,
   Screen,
   SectionHeader,
   TextField,
 } from '../../src/components/ui';
+import { OutfitComposition } from '../../src/components/OutfitComposition';
 import { radius, spacing, useTheme } from '../../src/theme';
 import { nowIso } from '../../src/services/ids';
+import { OCCASIONS } from '../../src/features/outfits/validation';
 import { classById, prettyName } from '../../src/taxonomy/taxonomy';
 import type { Garment } from '../../src/features/garments/types';
 import type { OutfitWithGarments } from '../../src/features/outfits/types';
+import { garmentLabel } from '../../src/features/garments/display';
 
 export default function OutfitDetailScreen() {
   const t = useTheme();
@@ -29,10 +34,11 @@ export default function OutfitDetailScreen() {
   const [allGarments, setAllGarments] = useState<Garment[]>([]);
   const [loaded, setLoaded] = useState(false);
 
-  // Inline editing of name/notes.
+  // Inline editing of name/notes/occasion.
   const [editing, setEditing] = useState(false);
   const [name, setName] = useState('');
   const [notes, setNotes] = useState('');
+  const [occasion, setOccasion] = useState('');
 
   // Collapsible "add garments" picker.
   const [picking, setPicking] = useState(false);
@@ -77,6 +83,7 @@ export default function OutfitDetailScreen() {
   function startEditing() {
     setName(outfit!.name);
     setNotes(outfit!.notes ?? '');
+    setOccasion(outfit!.occasion ?? '');
     setEditing(true);
   }
 
@@ -86,7 +93,7 @@ export default function OutfitDetailScreen() {
       Alert.alert('Name required', 'Give the outfit a name.');
       return;
     }
-    await outfits.updateMeta(outfit!.id, trimmed, notes.trim() || null, nowIso());
+    await outfits.updateMeta(outfit!.id, trimmed, notes.trim() || null, occasion.trim() || null, nowIso());
     setEditing(false);
     load();
   }
@@ -130,7 +137,13 @@ export default function OutfitDetailScreen() {
         <Card style={{ gap: spacing.sm }}>
           <AppText variant="label" color={t.muted}>Name</AppText>
           <TextField value={name} onChangeText={setName} placeholder="Outfit name" autoFocus />
-          <AppText variant="label" color={t.muted}>Notes</AppText>
+          <AppText variant="label" color={t.muted} style={{ marginTop: spacing.xs }}>Occasion</AppText>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm }}>
+            {OCCASIONS.map((o) => (
+              <Chip key={o} label={o} selected={occasion === o} onPress={() => setOccasion((prev) => (prev === o ? '' : o))} />
+            ))}
+          </View>
+          <AppText variant="label" color={t.muted} style={{ marginTop: spacing.xs }}>Notes</AppText>
           <TextField value={notes} onChangeText={setNotes} placeholder="Optional" multiline />
           <View style={{ flexDirection: 'row', gap: spacing.md, marginTop: spacing.xs }}>
             <Button title="Save" onPress={saveDetails} style={{ flex: 1 }} />
@@ -138,13 +151,21 @@ export default function OutfitDetailScreen() {
           </View>
         </Card>
       ) : (
-        <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: spacing.md }}>
-          <View style={{ flex: 1 }}>
-            <AppText variant="title">{outfit.name}</AppText>
-            {outfit.notes ? <AppText variant="body" color={t.muted}>{outfit.notes}</AppText> : null}
+        <>
+          <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: spacing.md }}>
+            <View style={{ flex: 1, gap: spacing.xs }}>
+              <AppText variant="title">{outfit.name}</AppText>
+              {outfit.occasion ? <Badge label={outfit.occasion} tone="neutral" /> : null}
+              {outfit.notes ? <AppText variant="body" color={t.muted}>{outfit.notes}</AppText> : null}
+            </View>
+            <Button title="Edit" variant="secondary" onPress={startEditing} />
           </View>
-          <Button title="Edit" variant="secondary" onPress={startEditing} />
-        </View>
+          {outfit.garments.length > 0 ? (
+            <Card>
+              <OutfitComposition garments={outfit.garments} />
+            </Card>
+          ) : null}
+        </>
       )}
 
       <SectionHeader
@@ -199,7 +220,7 @@ export default function OutfitDetailScreen() {
                       <Ionicons name="add" size={14} color={t.onAccent} />
                     </View>
                   </View>
-                  <AppText variant="caption" numberOfLines={1} style={{ marginTop: 4 }}>{g.name}</AppText>
+                  <AppText variant="caption" numberOfLines={1} style={{ marginTop: 4 }}>{garmentLabel(g)}</AppText>
                 </Pressable>
               ))}
             </View>
@@ -226,7 +247,7 @@ export default function OutfitDetailScreen() {
               ) : null}
             </View>
             <Pressable style={{ flex: 1 }} onPress={() => router.push(`/garment/${g.id}`)}>
-              <AppText variant="body">{g.name}</AppText>
+              <AppText variant="body">{garmentLabel(g)}</AppText>
               <AppText variant="caption" color={t.muted}>
                 {g.class_id ? prettyName(classById(g.class_id)?.name ?? 'unknown') : 'Uncategorised'}
               </AppText>

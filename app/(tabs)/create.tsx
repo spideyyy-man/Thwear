@@ -2,7 +2,7 @@ import React, { useCallback, useState } from 'react';
 import { Pressable, View } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useDb } from '../../src/providers/DatabaseProvider';
-import { AppText, Button, Card, EmptyState, Screen, ScreenHeader } from '../../src/components/ui';
+import { AppText, Badge, Button, Card, EmptyState, Screen, ScreenHeader, Skeleton } from '../../src/components/ui';
 import { spacing, useTheme } from '../../src/theme';
 import type { Outfit } from '../../src/features/outfits/types';
 
@@ -11,10 +11,16 @@ export default function CreateScreen() {
   const router = useRouter();
   const { outfits } = useDb();
   const [items, setItems] = useState<Outfit[]>([]);
+  const [loaded, setLoaded] = useState(false);
 
   const load = useCallback(() => {
     let active = true;
-    outfits.list().then((rows) => active && setItems(rows));
+    outfits.list().then((rows) => {
+      if (active) {
+        setItems(rows);
+        setLoaded(true);
+      }
+    });
     return () => {
       active = false;
     };
@@ -29,7 +35,13 @@ export default function CreateScreen() {
         action={<Button title="+ New outfit" onPress={() => router.push('/outfit/new')} />}
       />
 
-      {items.length === 0 ? (
+      {!loaded ? (
+        <View style={{ gap: spacing.md }}>
+          {Array.from({ length: 3 }).map((_, i) => (
+            <Skeleton key={i} height={92} />
+          ))}
+        </View>
+      ) : items.length === 0 ? (
         <EmptyState
           icon="albums-outline"
           title="No outfits yet"
@@ -40,7 +52,10 @@ export default function CreateScreen() {
         items.map((o) => (
           <Pressable key={o.id} onPress={() => router.push(`/outfit/${o.id}`)}>
             <Card>
-              <AppText variant="heading">{o.name}</AppText>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm, flexWrap: 'wrap' }}>
+                <AppText variant="heading">{o.name}</AppText>
+                {o.occasion ? <Badge label={o.occasion} tone="neutral" /> : null}
+              </View>
               {o.notes ? (
                 <AppText variant="body" color={t.muted} numberOfLines={2} style={{ marginTop: 2 }}>
                   {o.notes}

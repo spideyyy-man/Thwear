@@ -59,14 +59,12 @@ export default function HistoryScreen() {
         ListHeaderComponent={
           <AppText variant="caption" color={t.muted}>
             {total} imported photo{total === 1 ? '' : 's'} · detection isn’t trained yet, so each shows NOT FOUND. Tap
-            one to add it to your closet.
+            one to preview it, add it to your closet, or remove it.
           </AppText>
         }
         renderItem={({ item: r }) => (
           <Pressable
-            onPress={() =>
-              router.push({ pathname: '/garment/new', params: { ingestionId: r.id, imagePath: r.original_path } })
-            }
+            onPress={() => router.push({ pathname: '/ingest/photo/[id]', params: { id: r.id } })}
             style={({ pressed }) => ({ opacity: pressed ? 0.85 : 1 })}
           >
             <Card style={{ flexDirection: 'row', gap: spacing.md, alignItems: 'center' }}>
@@ -75,8 +73,8 @@ export default function HistoryScreen() {
                 <AppText variant="label">{r.source === 'camera' ? 'Camera' : 'Gallery'}</AppText>
                 <AppText variant="caption" color={t.muted}>{new Date(r.created_at).toLocaleString()}</AppText>
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 4 }}>
-                  <Ionicons name="add-circle-outline" size={13} color={t.accent} />
-                  <AppText variant="caption" color={t.accent}>Add to closet</AppText>
+                  <Ionicons name="eye-outline" size={13} color={t.accent} />
+                  <AppText variant="caption" color={t.accent}>Preview & add</AppText>
                 </View>
               </View>
               <View style={{ alignItems: 'flex-end', gap: spacing.sm }}>

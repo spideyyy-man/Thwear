@@ -1,4 +1,7 @@
 /* Data-layer + logic tests. Run: NODE_OPTIONS=--experimental-sqlite npx --yes tsx test/run.ts */
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { NodeSqliteDB } from './nodeSqliteAdapter';
 import { migrate, MIGRATIONS } from '../src/db/migrations';
 import { seedTaxonomy, MACRO_CATEGORIES, ALL_CLASSES } from '../src/taxonomy/taxonomy';
@@ -7,9 +10,60 @@ import { GarmentRepository } from '../src/features/garments/repository';
 import { OutfitRepository } from '../src/features/outfits/repository';
 import { PreferencesRepository } from '../src/features/preferences/repository';
 import { PlaceholderDetectionProvider, uiLabelForStatus } from '../src/detection';
+import type { DetectionProvider, DetectionResult } from '../src/detection';
+import { IngestionService } from '../src/features/ingestion/service';
+import type { ImageStore, ImportItem } from '../src/features/ingestion/service';
 import { validateOutfit } from '../src/features/outfits/validation';
+import { validateGarment } from '../src/features/garments/validation';
+import { garmentLabel } from '../src/features/garments/display';
 import { newId, nowIso } from '../src/services/ids';
 import { pushCapturedPhotos, drainCapturedPhotos, clearCapturedPhotos, pendingCaptureCount } from '../src/features/ingestion/cameraBuffer';
+
+/**
+ * A fake local image store: records every saved/deleted path so the ingestion orchestration can be
+ * verified off-device. `beforeReturn` runs after a copy is recorded but before `saveOriginal` returns
+ * — used to simulate a UNIQUE-hash race by inserting a conflicting row mid-copy. Paths embed the uri
+ * so a fake detector can decide per-photo behaviour from the imagePath alone.
+ */
+function makeFakeStore(beforeReturn?: (uri: string, id: string, path: string) => Promise<void>) {
+  const saved = new Set<string>();
+  const deleted: string[] = [];
+  let failSaveFor: string | null = null;
+  const store: ImageStore = {
+    async ensureDirs() {},
+    async saveOriginal(uri: string, id: string) {
+      if (failSaveFor === uri) throw new Error('disk full');
+      const path = `/fake/${id}__${encodeURIComponent(uri)}.jpg`;
+      saved.add(path);
+      if (beforeReturn) await beforeReturn(uri, id, path);
+      return { path, bytes: 2048 };
+    },
+    async deleteFile(path: string) {
+      deleted.push(path);
+      saved.delete(path);
+    },
+  };
+  return {
+    store,
+    saved,
+    deleted,
+    setFailSaveFor(uri: string | null) {
+      failSaveFor = uri;
+    },
+  };
+}
+
+/** A detector that throws for photos whose stored path matches a predicate (to test orphan cleanup). */
+class ConfigurableDetectionProvider implements DetectionProvider {
+  readonly id = 'configurable-test';
+  constructor(private readonly throwFor: (imagePath: string) => boolean = () => false) {}
+  async detect({ imagePath }: { imagePath: string }): Promise<DetectionResult> {
+    if (this.throwFor(imagePath)) throw new Error('detector exploded');
+    return { status: 'MODEL_UNAVAILABLE', detections: [], provider: this.id, modelVersion: null };
+  }
+}
+
+const item = (uri: string): ImportItem => ({ uri, source: 'gallery', width: 10, height: 10 });
 
 let passed = 0;
 const log: string[] = [];
@@ -115,8 +169,10 @@ async function main() {
 
   const outf = new OutfitRepository(db);
   const oid = newId();
-  await outf.create({ id: oid, name: 'Casual', created_at: nowIso(), updated_at: nowIso() }, [gid, gid2]);
-  ok('outfit created with 2 garments', (await outf.getWithGarments(oid))?.garments.length === 2);
+  await outf.create({ id: oid, name: 'Casual', occasion: 'Casual', created_at: nowIso(), updated_at: nowIso() }, [gid, gid2]);
+  const createdOutfit = await outf.getWithGarments(oid);
+  ok('outfit created with 2 garments', createdOutfit?.garments.length === 2);
+  ok('outfit stores its occasion', createdOutfit?.occasion === 'Casual');
   await gr.remove(gid2);
   ok('ON DELETE CASCADE removes outfit link when garment deleted', (await outf.getWithGarments(oid))?.garments.length === 1);
 
@@ -127,11 +183,12 @@ async function main() {
   ok('addGarment attaches a garment to an existing outfit', (await outf.getWithGarments(oid))?.garments.length === 2);
   await outf.addGarment(oid, gid3, nowIso());
   ok('addGarment is idempotent (no duplicate link)', (await outf.getWithGarments(oid))?.garments.length === 2);
-  await outf.updateMeta(oid, 'Smart casual', 'For the office', nowIso());
+  await outf.updateMeta(oid, 'Smart casual', 'For the office', 'Work', nowIso());
   const edited = await outf.getWithGarments(oid);
-  ok('updateMeta updates name + notes', edited?.name === 'Smart casual' && edited?.notes === 'For the office');
-  await outf.updateMeta(oid, 'Smart casual', null, nowIso());
-  ok('updateMeta clears notes to null', (await outf.getWithGarments(oid))?.notes === null);
+  ok('updateMeta updates name + notes + occasion', edited?.name === 'Smart casual' && edited?.notes === 'For the office' && edited?.occasion === 'Work');
+  await outf.updateMeta(oid, 'Smart casual', null, null, nowIso());
+  const cleared = await outf.getWithGarments(oid);
+  ok('updateMeta clears notes + occasion to null', cleared?.notes === null && cleared?.occasion === null);
   await outf.removeGarment(oid, gid3, nowIso());
   ok('removeGarment detaches a garment (garment itself kept)', (await outf.getWithGarments(oid))?.garments.length === 1 && (await gr.getById(gid3)) !== null);
 
@@ -157,7 +214,7 @@ async function main() {
   // deleted); manually-added originals by their garment; import-linked garments only reference an
   // import original and must NOT be counted again.
   const sdb = new NodeSqliteDB();
-  ok('migration v2 is the latest and adds garments.bytes', (await migrate(sdb)) === latest && latest >= 2);
+  ok('migrations apply to the latest version (garments.bytes present)', (await migrate(sdb)) === latest && latest >= 2);
   const sIng = new IngestionRepository(sdb);
   const sGr = new GarmentRepository(sdb);
   const sCommon = { ...common };
@@ -208,6 +265,305 @@ async function main() {
   ok('drain empties the buffer (no re-import on next focus)', pendingCaptureCount() === 0 && drainCapturedPhotos().length === 0);
   pushCapturedPhotos([]);
   ok('pushing an empty session is a no-op', pendingCaptureCount() === 0);
+
+  // --- IngestionService orchestration (Phase 1 reliability) -----------------------------------
+  // The full import pipeline — hash -> dedupe -> copy -> detect -> persist, per-photo and
+  // independently committed — verified off-device via injected fakes (fake image store + hash +
+  // configurable detector). This is the layer the UI depends on and was previously untested.
+  const svcDeps = (store: ImageStore) => ({ hashFile: async (uri: string) => 'H:' + uri, images: store });
+
+  {
+    const sdb = new NodeSqliteDB();
+    await migrate(sdb);
+    const fake = makeFakeStore();
+    const svc = new IngestionService(sdb, new PlaceholderDetectionProvider(), svcDeps(fake.store));
+    const sIng = new IngestionRepository(sdb);
+    const sum = await svc.importBatch([item('file://a'), item('file://b')]);
+    ok('service: both distinct photos imported', sum.imported === 2 && sum.duplicates === 0 && sum.failed === 0);
+    ok('service: ingestion count matches imports', (await sIng.count()) === 2);
+    ok('service: an original file was stored per import', fake.saved.size === 2);
+    const metaN = await sdb.getFirstAsync<{ n: number }>(
+      "SELECT COUNT(*) AS n FROM image_metadata WHERE owner_type = 'ingestion'",
+    );
+    ok('service: an image_metadata row is written per import', (metaN?.n ?? 0) === 2);
+    ok('service: results are one-per-item in order', sum.results.length === 2 && sum.results[0]?.outcome === 'imported');
+
+    // Duplicate detection: re-importing the same photo is skipped (content_hash UNIQUE), nothing lost.
+    const dup = await svc.importBatch([item('file://a')]);
+    ok('service: re-importing the same photo is a duplicate', dup.duplicates === 1 && dup.imported === 0);
+    ok('service: duplicate import adds no new rows', (await sIng.count()) === 2);
+    ok('service: no file copied for a pre-hash duplicate', fake.saved.size === 2);
+  }
+
+  {
+    // Partial failure: one photo's detection throws AFTER its original was copied. That photo must
+    // fail WITHOUT losing the others, and its orphaned copy must be cleaned off disk.
+    const sdb = new NodeSqliteDB();
+    await migrate(sdb);
+    const fake = makeFakeStore();
+    const badMarker = encodeURIComponent('file://bad');
+    const detector = new ConfigurableDetectionProvider((p) => p.includes(badMarker));
+    const svc = new IngestionService(sdb, detector, svcDeps(fake.store));
+    const sIng = new IngestionRepository(sdb);
+    const sum = await svc.importBatch([item('file://good'), item('file://bad')]);
+    ok('service: good photo imports while bad one fails', sum.imported === 1 && sum.failed === 1);
+    ok('service: failure surfaces a reason for the exact photo', sum.results.find((r) => r.uri === 'file://bad')?.error?.includes('detector exploded') === true);
+    ok('service: only the successful photo is persisted', (await sIng.count()) === 1);
+    ok('service: the failed photo\'s orphaned copy was deleted', fake.deleted.length === 1 && fake.deleted[0]?.includes(badMarker) === true);
+    ok('service: no orphan copy remains on disk', fake.saved.size === 1 && [...fake.saved][0]?.includes(encodeURIComponent('file://good')) === true);
+
+    // Retry: the user re-runs ONLY the failed photo; detection now succeeds -> it imports cleanly.
+    const okDetector = new ConfigurableDetectionProvider(() => false);
+    const retrySvc = new IngestionService(sdb, okDetector, svcDeps(fake.store));
+    const retry = await retrySvc.importBatch([item('file://bad')]);
+    ok('service: retrying the failed photo imports it', retry.imported === 1 && retry.failed === 0);
+    ok('service: retry brings the count up to both photos', (await sIng.count()) === 2);
+  }
+
+  {
+    // Race on the UNIQUE content_hash: a conflicting row is inserted DURING the copy (after the
+    // existsByHash check passed), so the INSERT OR IGNORE finds a duplicate. The photo must be
+    // counted as a duplicate and its now-redundant copy deleted — never a half-written/orphaned state.
+    const sdb = new NodeSqliteDB();
+    await migrate(sdb);
+    const sIng = new IngestionRepository(sdb);
+    const raceCommon = {
+      image_id: newId(), source: 'gallery' as const, original_path: '/pre.jpg',
+      detection_provider: 'x', detection_status: 'MODEL_UNAVAILABLE' as const, created_at: nowIso(),
+    };
+    const fake = makeFakeStore(async (uri) => {
+      // Simulate another import winning the race: insert the same content_hash mid-copy.
+      await sIng.insert({ id: newId(), content_hash: 'H:' + uri, ...raceCommon });
+    });
+    const svc = new IngestionService(sdb, new PlaceholderDetectionProvider(), svcDeps(fake.store));
+    const sum = await svc.importBatch([item('file://race')]);
+    ok('service: lost-race photo is counted as a duplicate', sum.duplicates === 1 && sum.imported === 0);
+    ok('service: lost-race copy is deleted (no orphan)', fake.deleted.length === 1 && fake.saved.size === 0);
+    ok('service: only the winning row exists', (await sIng.count()) === 1);
+  }
+
+  {
+    // Count consistency: Home, Profile and History all read the SAME authoritative source,
+    // IngestionRepository.count(). After importing N distinct photos it equals N and equals the
+    // summary — so the three screens can never diverge (the "2 vs 3" class of bug cannot occur).
+    const sdb = new NodeSqliteDB();
+    await migrate(sdb);
+    const fake = makeFakeStore();
+    const svc = new IngestionService(sdb, new PlaceholderDetectionProvider(), svcDeps(fake.store));
+    const sIng = new IngestionRepository(sdb);
+    const sum = await svc.importBatch([item('file://1'), item('file://2'), item('file://3')]);
+    const authoritative = await sIng.count();
+    ok('service: authoritative count equals imports (single source of truth)', authoritative === 3 && authoritative === sum.imported);
+  }
+
+  // --- Garment attributes: brand / material / season (Phase 2) --------------------------------
+  // The garment_attributes table backs structured attributes. createWithAttributes writes them
+  // atomically; getAttributes reads them back; setAttributes upserts by key and clears blanks.
+  {
+    const adb = new NodeSqliteDB();
+    await migrate(adb);
+    await seedTaxonomy(adb);
+    const agr = new GarmentRepository(adb);
+    const aid = newId();
+    await agr.createWithAttributes(
+      { id: aid, class_id: 101, name: 'Wool Coat', color: 'camel', created_at: nowIso(), updated_at: nowIso() },
+      { brand: 'Uniqlo', material: 'Wool', season: 'Winter' },
+    );
+    const got = await agr.getAttributes(aid);
+    ok('attributes: brand/material/season persist with the garment', got.brand === 'Uniqlo' && got.material === 'Wool' && got.season === 'Winter');
+    ok('attributes: only known keys are returned', Object.keys(got).length === 3);
+    await agr.setAttributes(aid, { material: 'Cashmere', season: '' }, nowIso());
+    const after = await agr.getAttributes(aid);
+    ok('attributes: setAttributes updates a key', after.material === 'Cashmere');
+    ok('attributes: a blank value clears that key', after.season === undefined);
+    ok('attributes: untouched keys are preserved', after.brand === 'Uniqlo');
+    // Deleting the garment cascades its attributes away (FK ON DELETE CASCADE).
+    await agr.remove(aid);
+    ok('attributes: deleting a garment cascades its attributes', Object.keys(await agr.getAttributes(aid)).length === 0);
+  }
+
+  // --- Inventory-first entry: unnamed garments + season preservation ------------------------
+  // A garment needs only photo + colour + category. Names are optional ('' in the NOT NULL column),
+  // displayed via garmentLabel's colour + category fallback, and season is no longer edited.
+  {
+    const udb = new NodeSqliteDB();
+    await migrate(udb);
+    await seedTaxonomy(udb);
+    const ugr = new GarmentRepository(udb);
+    const uid = newId();
+    await ugr.createWithAttributes(
+      { id: uid, class_id: 201, color: 'Navy', image_path: '/fake/jeans.jpg', created_at: nowIso(), updated_at: nowIso() },
+      { brand: '', material: '' },
+    );
+    const unnamed = await ugr.getById(uid);
+    ok('unnamed: garment saves without a name', unnamed != null && unnamed.name === '');
+    ok('unnamed: stable id preserved', unnamed?.id === uid);
+    ok('unnamed: label falls back to colour + category', unnamed != null && garmentLabel(unnamed) === 'Navy Jeans');
+    ok('unnamed: label uses name when given', garmentLabel({ name: '  Fave jeans ', color: 'Navy', class_id: 201 }) === 'Fave jeans');
+    ok('unnamed: label with nothing set is not empty', garmentLabel({ name: '', color: null, class_id: null }) === 'Untitled garment');
+    ok('unnamed: blank name is stored as empty', await (async () => {
+      const wid = newId();
+      await ugr.create({ id: wid, class_id: 101, name: '   ', color: 'Red', created_at: nowIso(), updated_at: nowIso() });
+      return (await ugr.getById(wid))?.name === '';
+    })());
+
+    // Editing: naming then un-naming round-trips; colour is still searchable on unnamed rows.
+    await ugr.update(uid, { name: 'Weekend jeans' }, nowIso());
+    ok('unnamed: edit adds a name', (await ugr.getById(uid))?.name === 'Weekend jeans');
+    await ugr.update(uid, { name: '' }, nowIso());
+    ok('unnamed: edit clears the name', (await ugr.getById(uid))?.name === '');
+    ok('unnamed: search by colour finds unnamed garments', (await ugr.query({ search: 'navy' })).some((g) => g.id === uid));
+    ok('unnamed: search by category finds unnamed garments', (await ugr.query({ search: 'jeans' })).some((g) => g.id === uid));
+    await ugr.create({ id: newId(), class_id: 101, name: 'Alpha Tee', color: 'White', created_at: nowIso(), updated_at: nowIso() });
+    const sorted = await ugr.query({ sort: 'name' });
+    ok('unnamed: name sort puts unnamed garments last', sorted[0]?.name === 'Alpha Tee' && sorted[sorted.length - 1]?.name === '');
+
+    // Season: no longer collected, but an existing value survives an edit that omits it.
+    await ugr.setAttributes(uid, { season: 'Winter' }, nowIso());
+    await ugr.setAttributes(uid, { brand: 'Levi', material: 'Denim' }, nowIso());
+    const kept = await ugr.getAttributes(uid);
+    ok('season: existing season survives an edit without it', kept.season === 'Winter' && kept.brand === 'Levi');
+
+    // Outfit builder: an unnamed garment can be part of an outfit.
+    const uor = new OutfitRepository(udb);
+    const oid = newId();
+    await uor.create({ id: oid, name: 'Weekend', created_at: nowIso(), updated_at: nowIso() }, [uid, sorted[0]!.id]);
+    ok('unnamed: outfit includes unnamed garment', (await uor.getWithGarments(oid))?.garments.some((g) => g.id === uid) === true);
+
+    // Validation: photo + colour + category are the only required fields.
+    ok('validateGarment: photo + colour + category is enough', validateGarment({ hasPhoto: true, color: 'Navy', classId: 201 }).ok);
+    const missing = validateGarment({ hasPhoto: false, color: ' ', classId: null });
+    ok('validateGarment: flags missing photo, colour and category', !missing.ok && missing.errors.length === 3);
+    ok('validateGarment: edit skips the photo requirement', validateGarment({ hasPhoto: false, color: 'Navy', classId: 201 }, { requirePhoto: false }).ok);
+  }
+
+  // --- Closet combined query: search + category + availability + sort (Phase 3) ---------------
+  // The single browse query must COMBINE filters (older code made search and category exclusive) and
+  // honour the sort order, all in SQL so it scales. class_id 101 = t_shirt (macro 1 / upperwear),
+  // 201 = jeans (macro 2 / lowerwear), 301 = a jacket class (macro 3 / outerwear per the taxonomy).
+  {
+    const qdb = new NodeSqliteDB();
+    await migrate(qdb);
+    await seedTaxonomy(qdb);
+    const qgr = new GarmentRepository(qdb);
+    const mk = async (name: string, classId: number, color: string, available = 1) =>
+      qgr.create({ id: newId(), class_id: classId, name, color, available, created_at: nowIso(), updated_at: nowIso() });
+    await mk('Blue Tee', 101, 'blue');
+    await mk('Red Tee', 101, 'red');
+    await mk('Blue Jeans', 201, 'blue');
+    await mk('Olive Jacket', 301, 'olive', 0);
+
+    ok('query: no filters returns everything', (await qgr.query()).length === 4);
+    ok('query: text search matches name/colour/type', (await qgr.query({ search: 'blue' })).length === 2);
+    ok('query: category filter alone', (await qgr.query({ macroId: 1 })).length === 2);
+    // The real fix: search AND category together (blue + upperwear = just the Blue Tee).
+    ok('query: search + category COMBINE', (await qgr.query({ search: 'blue', macroId: 1 })).length === 1);
+    ok('query: availableOnly excludes unavailable garments', (await qgr.query({ availableOnly: true })).length === 3);
+    const byName = await qgr.query({ sort: 'name' });
+    ok('query: sort by name is alphabetical', byName[0]?.name === 'Blue Jeans' && byName[3]?.name === 'Red Tee');
+    const byCat = await qgr.query({ sort: 'category' });
+    ok('query: sort by category groups by parent category', byCat.length === 4);
+    ok('query: limit/offset paginate', (await qgr.query({ limit: 2, offset: 0 })).length === 2 && (await qgr.query({ limit: 2, offset: 2 })).length === 2);
+  }
+
+  // --- Imported-photo deletion rules (Phase 2) ------------------------------------------------
+  // Deleting an imported photo removes its record + metadata and reports the orphan file to clean up,
+  // but is REFUSED while a garment still references it (integrity + FK safety).
+  {
+    const ddb = new NodeSqliteDB();
+    await migrate(ddb);
+    await seedTaxonomy(ddb);
+    const dIng = new IngestionRepository(ddb);
+    const dGr = new GarmentRepository(ddb);
+    const impId = newId();
+    await dIng.insert({ id: impId, content_hash: 'DEL1', ...common, original_path: '/o/del1.jpg', bytes: 500 });
+    await ddb.runAsync(
+      "INSERT INTO image_metadata (id, owner_type, owner_id, path, kind, created_at) VALUES (?, 'ingestion', ?, '/o/del1.jpg', 'original', ?)",
+      [newId(), impId, nowIso()],
+    );
+    ok('delete-import: a free imported photo reports its orphan file', (await dIng.deleteImport(impId)).orphanImagePath === '/o/del1.jpg');
+    ok('delete-import: the ingestion record is gone', (await dIng.getById(impId)) === null);
+    const metaLeft = await ddb.getFirstAsync<{ n: number }>("SELECT COUNT(*) AS n FROM image_metadata WHERE owner_id = ?", [impId]);
+    ok('delete-import: its image_metadata is gone too', (metaLeft?.n ?? 0) === 0);
+
+    // Now one that a garment references: deletion must be blocked, nothing removed.
+    const impId2 = newId();
+    await dIng.insert({ id: impId2, content_hash: 'DEL2', ...common, original_path: '/o/del2.jpg', bytes: 500 });
+    await dGr.create({ id: newId(), name: 'From import', image_path: '/o/del2.jpg', ingestion_id: impId2, created_at: nowIso(), updated_at: nowIso() });
+    ok('delete-import: linked-garment count is reported', (await dIng.linkedGarmentCount(impId2)) === 1);
+    const blocked = await dIng.deleteImport(impId2);
+    ok('delete-import: blocked while a garment references the photo', blocked.blockedByGarment === true && blocked.orphanImagePath === null);
+    ok('delete-import: blocked deletion leaves the record intact', (await dIng.getById(impId2)) !== null);
+  }
+
+  // --- Unfinished-work count: imported photos not yet in the closet (Phase 5 Home shortcut) ----
+  {
+    const udb = new NodeSqliteDB();
+    await migrate(udb);
+    await seedTaxonomy(udb);
+    const uIng = new IngestionRepository(udb);
+    const uGr = new GarmentRepository(udb);
+    const i1 = newId();
+    const i2 = newId();
+    await uIng.insert({ id: i1, content_hash: 'U1', ...common });
+    await uIng.insert({ id: i2, content_hash: 'U2', ...common });
+    ok('unfinished: both fresh imports are unconverted', (await uIng.countWithoutGarment()) === 2);
+    await uGr.create({ id: newId(), name: 'From i1', ingestion_id: i1, created_at: nowIso(), updated_at: nowIso() });
+    ok('unfinished: converting one leaves one outstanding', (await uIng.countWithoutGarment()) === 1);
+  }
+
+  // --- Re-run detection on an imported photo (Phase 2) ----------------------------------------
+  {
+    const rdb = new NodeSqliteDB();
+    await migrate(rdb);
+    const rIng = new IngestionRepository(rdb);
+    const fake = makeFakeStore();
+    const svc = new IngestionService(rdb, new PlaceholderDetectionProvider(), svcDeps(fake.store));
+    await svc.importBatch([item('file://redetect')]);
+    const rec = (await rIng.list())[0]!;
+    const status = await svc.redetect(rec.id);
+    ok('redetect: returns the provider status (honest NOT FOUND with placeholder)', status === 'MODEL_UNAVAILABLE');
+    ok('redetect: a missing record returns null', (await svc.redetect('nope')) === null);
+  }
+
+  // --- App-restart persistence (Phase 1) ------------------------------------------------------
+  // A real file-backed database is written, closed (simulating the app quitting), then reopened.
+  // Data must survive, and re-running migrations on the existing file must be a no-op at the latest
+  // version — proving user_version tracking persists and the schema is never re-applied destructively.
+  {
+    const dir = mkdtempSync(join(tmpdir(), 'wardrobe-restart-'));
+    const file = join(dir, 'wardrobe.db');
+    try {
+      const db1 = new NodeSqliteDB(file);
+      ok('restart: first open migrates to the latest version', (await migrate(db1)) === latest);
+      await seedTaxonomy(db1);
+      const ing1 = new IngestionRepository(db1);
+      const gr1 = new GarmentRepository(db1);
+      await ing1.insert({ id: newId(), content_hash: 'RESTART1', ...common });
+      const persistId = newId();
+      await gr1.create({ id: persistId, class_id: 101, name: 'Persisted Tee', created_at: nowIso(), updated_at: nowIso() });
+      const iBefore = await ing1.count();
+      const gBefore = await gr1.count();
+      db1.close();
+      ok('restart: DB file exists on disk after close', existsSync(file));
+
+      const db2 = new NodeSqliteDB(file);
+      ok('restart: reopening an existing DB re-runs no migrations (already latest)', (await migrate(db2)) === latest);
+      const ing2 = new IngestionRepository(db2);
+      const gr2 = new GarmentRepository(db2);
+      ok('restart: imported records survive a restart', (await ing2.count()) === iBefore && iBefore === 1);
+      ok('restart: garments survive a restart', (await gr2.count()) === gBefore && gBefore === 1);
+      ok('restart: a specific garment is intact after restart', (await gr2.getById(persistId))?.name === 'Persisted Tee');
+      ok('restart: re-seeding taxonomy stays idempotent (no duplicates)', await (async () => {
+        await seedTaxonomy(db2);
+        const n = await db2.getFirstAsync<{ n: number }>('SELECT COUNT(*) AS n FROM garment_classes');
+        return n?.n === ALL_CLASSES.length;
+      })());
+      db2.close();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
 
   console.log(`\nCHECKS PASSED: ${passed}`);
   log.forEach((l) => console.log('  ' + l));

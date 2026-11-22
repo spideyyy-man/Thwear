@@ -20,6 +20,7 @@ function ThemedStack() {
       <Stack.Screen name="ingest/index" options={{ title: 'Add photos', presentation: 'modal' }} />
       <Stack.Screen name="ingest/camera" options={{ headerShown: false, presentation: 'fullScreenModal' }} />
       <Stack.Screen name="ingest/history" options={{ title: 'Ingestion history' }} />
+      <Stack.Screen name="ingest/photo/[id]" options={{ title: 'Imported photo' }} />
       <Stack.Screen name="garment/new" options={{ title: 'New garment', presentation: 'modal' }} />
       <Stack.Screen name="garment/[id]" options={{ title: 'Garment' }} />
       <Stack.Screen name="outfit/new" options={{ title: 'New outfit', presentation: 'modal' }} />

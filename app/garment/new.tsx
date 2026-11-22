@@ -6,9 +6,11 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useDb } from '../../src/providers/DatabaseProvider';
 import { AppText, Button, Card, Screen, TextField } from '../../src/components/ui';
 import { ClassPicker } from '../../src/components/ClassPicker';
+import { ColorPicker } from '../../src/components/ColorPicker';
 import { radius, spacing, useTheme } from '../../src/theme';
 import { ImageService } from '../../src/services/images';
 import { newId, nowIso } from '../../src/services/ids';
+import { validateGarment } from '../../src/features/garments/validation';
 
 export default function NewGarmentScreen() {
   const t = useTheme();
@@ -20,6 +22,8 @@ export default function NewGarmentScreen() {
   const [name, setName] = useState('');
   const [classId, setClassId] = useState<number | null>(null);
   const [color, setColor] = useState('');
+  const [brand, setBrand] = useState('');
+  const [material, setMaterial] = useState('');
   const [notes, setNotes] = useState('');
   const [imageUri, setImageUri] = useState<string | null>(params.imagePath ?? null);
   // A path to an already-stored original (from an import). While set, saving references it and links
@@ -28,21 +32,34 @@ export default function NewGarmentScreen() {
   const [ingestionId, setIngestionId] = useState<string | null>(params.ingestionId ?? null);
   const [saving, setSaving] = useState(false);
 
-  async function pickImage() {
-    const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
-    if (!perm.granted) return;
-    const res = await ImagePicker.launchImageLibraryAsync({ quality: 0.8, mediaTypes: ImagePicker.MediaTypeOptions.Images });
+  function applyPicked(res: ImagePicker.ImagePickerResult) {
     if (!res.canceled && res.assets[0]) {
       setImageUri(res.assets[0].uri);
-      // A freshly chosen photo is not yet stored and no longer corresponds to the import.
+      // A freshly chosen/captured photo is not yet stored and no longer corresponds to the import.
       setPreStoredPath(null);
       setIngestionId(null);
     }
   }
 
+  async function pickImage() {
+    const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (!perm.granted) return;
+    applyPicked(await ImagePicker.launchImageLibraryAsync({ quality: 0.8, mediaTypes: ImagePicker.MediaTypeOptions.Images }));
+  }
+
+  async function takePhoto() {
+    const perm = await ImagePicker.requestCameraPermissionsAsync();
+    if (!perm.granted) {
+      Alert.alert('Camera access needed', 'Enable camera access in Settings to photograph a garment.');
+      return;
+    }
+    applyPicked(await ImagePicker.launchCameraAsync({ quality: 0.8 }));
+  }
+
   async function save() {
-    if (name.trim().length === 0) {
-      Alert.alert('Name required', 'Give this garment a name.');
+    const check = validateGarment({ hasPhoto: imageUri != null, classId, color });
+    if (!check.ok) {
+      Alert.alert('Almost there', check.errors.join('\n'));
       return;
     }
     setSaving(true);
@@ -64,18 +81,21 @@ export default function NewGarmentScreen() {
         imageBytes = saved.bytes;
       }
       const ts = nowIso();
-      await garments.create({
-        id,
-        class_id: classId,
-        name: name.trim(),
-        color: color.trim() || null,
-        notes: notes.trim() || null,
-        image_path: imagePath,
-        ingestion_id: preStoredPath ? ingestionId : null,
-        bytes: imageBytes,
-        created_at: ts,
-        updated_at: ts,
-      });
+      await garments.createWithAttributes(
+        {
+          id,
+          class_id: classId,
+          name: name.trim(),
+          color: color.trim() || null,
+          notes: notes.trim() || null,
+          image_path: imagePath,
+          ingestion_id: preStoredPath ? ingestionId : null,
+          bytes: imageBytes,
+          created_at: ts,
+          updated_at: ts,
+        },
+        { brand: brand.trim(), material: material.trim() },
+      );
       router.replace(`/garment/${id}`);
     } catch (e) {
       Alert.alert('Could not save', e instanceof Error ? e.message : String(e));
@@ -86,27 +106,41 @@ export default function NewGarmentScreen() {
 
   return (
     <Screen scroll>
-      <Field label="Name">
-        <TextField value={name} onChangeText={setName} placeholder="e.g. Navy Oxford Shirt" autoFocus />
-      </Field>
-      <Field label="Category">
-        <ClassPicker value={classId} onChange={setClassId} />
-      </Field>
-      <Field label="Colour">
-        <TextField value={color} onChangeText={setColor} placeholder="e.g. navy" />
-      </Field>
-      <Field label="Notes">
-        <TextField value={notes} onChangeText={setNotes} placeholder="Optional" multiline />
-      </Field>
-      <Field label="Photo (optional)">
+      <Field label="Photo">
         {imageUri ? (
-          <Image source={{ uri: imageUri }} style={{ width: '100%', height: 220, borderRadius: radius.md }} contentFit="cover" />
+          <Image
+            source={{ uri: imageUri }}
+            style={{ width: '100%', aspectRatio: 3 / 4, borderRadius: radius.md, backgroundColor: t.bgElevated }}
+            contentFit="contain"
+          />
         ) : (
           <Card style={{ alignItems: 'center', paddingVertical: spacing.xl }}>
             <AppText variant="body" color={t.muted}>No photo</AppText>
           </Card>
         )}
-        <Button title={imageUri ? 'Change photo' : 'Choose photo'} variant="secondary" onPress={pickImage} style={{ marginTop: spacing.sm }} />
+        <View style={{ flexDirection: 'row', gap: spacing.md, marginTop: spacing.sm }}>
+          <Button title={imageUri ? 'Change' : 'Choose'} variant="secondary" onPress={pickImage} style={{ flex: 1 }} />
+          <Button title="Camera" variant="secondary" onPress={takePhoto} style={{ flex: 1 }} />
+        </View>
+      </Field>
+      <Field label="Category">
+        <ClassPicker value={classId} onChange={setClassId} />
+      </Field>
+      <Field label="Colour">
+        <ColorPicker value={color} onChange={setColor} />
+        <TextField value={color} onChangeText={setColor} placeholder="Or type a custom colour" />
+      </Field>
+      <Field label="Name (optional)">
+        <TextField value={name} onChangeText={setName} placeholder="e.g. Navy Oxford Shirt" />
+      </Field>
+      <Field label="Brand (optional)">
+        <TextField value={brand} onChangeText={setBrand} placeholder="e.g. Uniqlo" />
+      </Field>
+      <Field label="Material (optional)">
+        <TextField value={material} onChangeText={setMaterial} placeholder="e.g. Cotton" />
+      </Field>
+      <Field label="Notes (optional)">
+        <TextField value={notes} onChangeText={setNotes} multiline />
       </Field>
 
       <Button title="Save garment" onPress={save} loading={saving} />

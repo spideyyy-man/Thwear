@@ -5,9 +5,14 @@ import type { SQLiteDB, SqlParam, SQLiteRunResult } from '../src/db/port';
 
 export class NodeSqliteDB implements SQLiteDB {
   private db: DatabaseSync;
-  constructor() {
-    this.db = new DatabaseSync(':memory:');
+  /** Defaults to an in-memory DB; pass a file path to exercise real cross-connection persistence. */
+  constructor(path = ':memory:') {
+    this.db = new DatabaseSync(path);
     this.db.exec('PRAGMA foreign_keys = ON');
+  }
+  /** Close the underlying connection (used to simulate an app restart against a file-backed DB). */
+  close(): void {
+    this.db.close();
   }
   async execAsync(sql: string): Promise<void> {
     this.db.exec(sql);
