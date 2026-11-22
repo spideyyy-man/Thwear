@@ -1,5 +1,5 @@
 import React, { useCallback, useMemo, useState } from 'react';
-import { Pressable, ScrollView, View } from 'react-native';
+import { FlatList, Pressable, ScrollView, View } from 'react-native';
 import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect, useRouter } from 'expo-router';
@@ -41,6 +41,14 @@ export default function ClosetScreen() {
       ...MACRO_CATEGORIES.map((m) => ({ id: m.id as number | null, name: prettyName(m.name) })),
     ],
     [],
+  );
+
+  // In a 2-column FlatList a lone final card (odd count) would stretch to full width. Pad odd lists
+  // with one invisible spacer cell so every real card keeps its half-width.
+  const SPACER = '__spacer__';
+  const gridData = useMemo<(Garment | { id: string })[]>(
+    () => (items.length % 2 === 1 ? [...items, { id: SPACER }] : items),
+    [items],
   );
 
   return (
@@ -92,58 +100,66 @@ export default function ClosetScreen() {
             />
           </View>
         ) : (
-          <ScrollView
-            contentContainerStyle={{ padding: spacing.lg, paddingTop: spacing.md, paddingBottom: spacing.xxl }}
+          /* Virtualized two-column grid: only on-screen cards are mounted, so the Closet stays
+             smooth no matter how large the wardrobe grows. */
+          <FlatList
+            data={gridData}
+            keyExtractor={(g) => g.id}
+            numColumns={2}
+            columnWrapperStyle={{ gap: spacing.md }}
+            contentContainerStyle={{ padding: spacing.lg, paddingTop: spacing.md, paddingBottom: spacing.xxl, gap: spacing.md }}
             showsVerticalScrollIndicator={false}
-          >
-            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.md }}>
-              {items.map((g) => (
-                <Pressable
-                  key={g.id}
-                  onPress={() => router.push(`/garment/${g.id}`)}
-                  style={({ pressed }) => ({ width: '47.5%', opacity: pressed ? 0.85 : 1 })}
+            initialNumToRender={8}
+            windowSize={5}
+            removeClippedSubviews
+            renderItem={({ item: g }) => {
+              if (!('name' in g)) return <View style={{ flex: 1 }} />;
+              return (
+              <Pressable
+                onPress={() => router.push(`/garment/${g.id}`)}
+                style={({ pressed }) => ({ flex: 1, opacity: pressed ? 0.85 : 1 })}
+              >
+                <View
+                  style={{
+                    aspectRatio: 1,
+                    borderRadius: radius.lg,
+                    backgroundColor: t.bgElevated,
+                    borderWidth: 1,
+                    borderColor: t.border,
+                    overflow: 'hidden',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                  }}
                 >
-                  <View
-                    style={{
-                      aspectRatio: 1,
-                      borderRadius: radius.lg,
-                      backgroundColor: t.bgElevated,
-                      borderWidth: 1,
-                      borderColor: t.border,
-                      overflow: 'hidden',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                    }}
-                  >
-                    {g.image_path ? (
-                      <Image source={{ uri: g.image_path }} style={{ width: '100%', height: '100%' }} contentFit="cover" />
-                    ) : (
-                      <Ionicons name="shirt-outline" size={30} color={t.muted} />
-                    )}
-                    {g.available ? null : (
-                      <View
-                        style={{
-                          position: 'absolute',
-                          top: spacing.sm,
-                          left: spacing.sm,
-                          backgroundColor: 'rgba(0,0,0,0.55)',
-                          borderRadius: radius.pill,
-                        }}
-                      >
-                        <Badge label="Unavailable" tone="warn" />
-                      </View>
-                    )}
-                  </View>
-                  <AppText variant="label" numberOfLines={1} style={{ marginTop: spacing.sm }}>
-                    {g.name}
-                  </AppText>
-                  <AppText variant="caption" color={t.muted} numberOfLines={1} style={{ marginTop: 2 }}>
-                    {g.class_id ? prettyName(classById(g.class_id)?.name ?? 'unknown') : 'Uncategorised'}
-                  </AppText>
-                </Pressable>
-              ))}
-            </View>
-          </ScrollView>
+                  {g.image_path ? (
+                    <Image source={{ uri: g.image_path }} style={{ width: '100%', height: '100%' }} contentFit="cover" />
+                  ) : (
+                    <Ionicons name="shirt-outline" size={30} color={t.muted} />
+                  )}
+                  {g.available ? null : (
+                    <View
+                      style={{
+                        position: 'absolute',
+                        top: spacing.sm,
+                        left: spacing.sm,
+                        backgroundColor: 'rgba(0,0,0,0.55)',
+                        borderRadius: radius.pill,
+                      }}
+                    >
+                      <Badge label="Unavailable" tone="warn" />
+                    </View>
+                  )}
+                </View>
+                <AppText variant="label" numberOfLines={1} style={{ marginTop: spacing.sm }}>
+                  {g.name}
+                </AppText>
+                <AppText variant="caption" color={t.muted} numberOfLines={1} style={{ marginTop: 2 }}>
+                  {g.class_id ? prettyName(classById(g.class_id)?.name ?? 'unknown') : 'Uncategorised'}
+                </AppText>
+              </Pressable>
+              );
+            }}
+          />
         )}
       </View>
     </SafeAreaView>
