@@ -158,6 +158,19 @@ export class GarmentRepository {
     await this.db.runAsync(`UPDATE garments SET ${sets.join(', ')} WHERE id = ?`, params);
   }
 
+  /**
+   * Apply an edit (column patch + brand/material attributes) atomically. A no-op when nothing changed,
+   * so saving an untouched form does not even bump updated_at.
+   */
+  async updateWithAttributes(id: string, patch: GarmentUpdate, attrs: GarmentAttributes, updatedAt: string): Promise<void> {
+    if (Object.keys(patch).length === 0 && Object.keys(attrs).length === 0) return;
+    await this.db.withTransactionAsync(async () => {
+      await this.update(id, patch, updatedAt);
+      await this.writeAttributes(id, attrs);
+      await this.db.runAsync('UPDATE garments SET updated_at = ? WHERE id = ?', [updatedAt, id]);
+    });
+  }
+
   async setAvailable(id: string, available: boolean, updatedAt: string): Promise<void> {
     await this.db.runAsync('UPDATE garments SET available = ?, updated_at = ? WHERE id = ?', [
       available ? 1 : 0,

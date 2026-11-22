@@ -16,6 +16,8 @@ import type { ImageStore, ImportItem } from '../src/features/ingestion/service';
 import { validateOutfit } from '../src/features/outfits/validation';
 import { validateGarment } from '../src/features/garments/validation';
 import { garmentLabel } from '../src/features/garments/display';
+import { garmentEditChanges, garmentEditForm, validateGarmentEdit, type GarmentEditForm } from '../src/features/garments/edit';
+import type { Garment } from '../src/features/garments/types';
 import { newId, nowIso } from '../src/services/ids';
 import { pushCapturedPhotos, drainCapturedPhotos, clearCapturedPhotos, pendingCaptureCount } from '../src/features/ingestion/cameraBuffer';
 
@@ -434,7 +436,77 @@ async function main() {
     ok('validateGarment: photo + colour + category is enough', validateGarment({ hasPhoto: true, color: 'Navy', classId: 201 }).ok);
     const missing = validateGarment({ hasPhoto: false, color: ' ', classId: null });
     ok('validateGarment: flags missing photo, colour and category', !missing.ok && missing.errors.length === 3);
-    ok('validateGarment: edit skips the photo requirement', validateGarment({ hasPhoto: false, color: 'Navy', classId: 201 }, { requirePhoto: false }).ok);
+  }
+
+  // --- Legacy garment editing: only changed fields are validated and written --------------------
+  // Older rows can lack colour/category and hold untrimmed text. The edit screen diffs the form
+  // (garmentEditChanges) and saves only that diff, so unrelated edits never force repairs or rewrite
+  // untouched values. These run the exact screen path: form -> diff -> validate -> updateWithAttributes.
+  {
+    const ldb = new NodeSqliteDB();
+    await migrate(ldb);
+    await seedTaxonomy(ldb);
+    const lgr = new GarmentRepository(ldb);
+    const lid = newId();
+    const t0 = '2025-01-01T00:00:00.000Z';
+    // Raw inserts mimic legacy data: no colour, no category, untrimmed name/notes/brand, a stored season.
+    await ldb.runAsync(
+      `INSERT INTO garments (id, class_id, name, color, notes, image_path, ingestion_id, bytes, available, created_at, updated_at)
+       VALUES (?, NULL, ?, NULL, ?, ?, NULL, ?, 1, ?, ?)`,
+      [lid, ' Old shirt ', '  worn at uni ', '/fake/old.jpg', 1234, t0, t0],
+    );
+    for (const [key, value] of [['brand', 'Acme '], ['material', 'Linen'], ['season', 'Summer']] as const) {
+      await ldb.runAsync('INSERT INTO garment_attributes (id, garment_id, key, value) VALUES (?, ?, ?, ?)', [newId(), lid, key, value]);
+    }
+    const snapshot = async () => ({ row: (await lgr.getById(lid))!, attrs: await lgr.getAttributes(lid) });
+    const edit = async (change: Partial<GarmentEditForm>) => {
+      const { row, attrs } = await snapshot();
+      const form = garmentEditForm(row, attrs);
+      const changes = garmentEditChanges(form, { ...form, ...change });
+      const check = validateGarmentEdit(changes);
+      if (check.ok) await lgr.updateWithAttributes(lid, changes.patch, changes.attrs, nowIso());
+      return { check, changes };
+    };
+    /** Every column/attribute other than `except` (and updated_at) is byte-for-byte what it was. */
+    const unchangedExcept = (before: Awaited<ReturnType<typeof snapshot>>, after: Awaited<ReturnType<typeof snapshot>>, except: string[]) =>
+      (Object.keys(before.row) as (keyof Garment)[]).every((k) => k === 'updated_at' || except.includes(k) || before.row[k] === after.row[k]) &&
+      JSON.stringify(before.attrs) === JSON.stringify(after.attrs);
+
+    const s0 = await snapshot();
+    const noop = await edit({});
+    ok('legacy edit: saving an untouched form writes nothing', noop.check.ok && Object.keys(noop.changes.patch).length === 0 && (await lgr.getById(lid))?.updated_at === t0);
+
+    const r1 = await edit({ available: false });
+    const s1 = await snapshot();
+    ok('legacy edit: toggling Available needs no colour/category repair', r1.check.ok && s1.row.available === 0);
+    ok('legacy edit: toggle patch touches only availability', JSON.stringify(r1.changes.patch) === '{"available":0}' && Object.keys(r1.changes.attrs).length === 0);
+    ok('legacy edit: toggle preserves every other field exactly (incl. whitespace, nulls, season)', unchangedExcept(s0, s1, ['available']));
+    ok('legacy edit: updated_at is bumped on a real change', s1.row.updated_at !== t0);
+
+    const r2 = await edit({ name: 'Weekend shirt' });
+    const s2 = await snapshot();
+    ok('legacy edit: rename without colour/category', r2.check.ok && s2.row.name === 'Weekend shirt' && s2.row.color === null && s2.row.class_id === null);
+    ok('legacy edit: rename preserves every other field exactly', unchangedExcept(s1, s2, ['name']));
+
+    const r3 = await edit({ color: 'Navy' });
+    const s3 = await snapshot();
+    ok('legacy edit: colour updates independently (category stays missing)', r3.check.ok && s3.row.color === 'Navy' && s3.row.class_id === null);
+    ok('legacy edit: colour change preserves every other field exactly', unchangedExcept(s2, s3, ['color']));
+
+    const r4 = await edit({ classId: 201 });
+    const s4 = await snapshot();
+    ok('legacy edit: category updates independently', r4.check.ok && s4.row.class_id === 201 && s4.row.color === 'Navy');
+    ok('legacy edit: category change preserves every other field exactly', unchangedExcept(s3, s4, ['class_id']));
+
+    const r5 = await edit({ color: '  ' });
+    ok('legacy edit: clearing a set colour is rejected and not written', !r5.check.ok && (await lgr.getById(lid))?.color === 'Navy');
+    const r6 = await edit({ classId: null });
+    ok('legacy edit: clearing a set category is rejected and not written', !r6.check.ok && (await lgr.getById(lid))?.class_id === 201);
+
+    const r7 = await edit({ material: 'Cotton' });
+    const s7 = await snapshot();
+    ok('legacy edit: attribute edit keeps untouched brand whitespace and season', r7.check.ok && s7.attrs.material === 'Cotton' && s7.attrs.brand === 'Acme ' && s7.attrs.season === 'Summer');
+    ok('legacy edit: attribute edit leaves garment columns alone', (Object.keys(s4.row) as (keyof Garment)[]).every((k) => k === 'updated_at' || s4.row[k] === s7.row[k]));
   }
 
   // --- Closet combined query: search + category + availability + sort (Phase 3) ---------------
