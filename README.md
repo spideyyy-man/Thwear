@@ -21,7 +21,7 @@ If `expo` isn't found, `npm i` first, then `npx expo install`.
 ## Tests (run here, no device needed)
 ```bash
 # Data layer + logic against REAL SQLite (schema, migrations, repos, dedup, cascade, detection, validation)
-NODE_OPTIONS=--experimental-sqlite npx --yes tsx test/run.ts          # -> ALL ... TESTS PASSED (39 checks)
+NODE_OPTIONS=--experimental-sqlite npx --yes tsx test/run.ts          # -> ALL ... TESTS PASSED (51 checks)
 # Full-app typecheck (strict)
 npm run typecheck                                                     # -> clean
 ```
@@ -29,7 +29,7 @@ npm run typecheck                                                     # -> clean
 ## Architecture
 Feature-based, layered, with a single swappable AI seam:
 
-- **UI** (`app/` routes + `src/components`) — presentation only.
+- **UI** (`app/` routes + `src/components`) — presentation only. The two unbounded browse lists (Closet grid, ingestion History) are virtualized with `FlatList` so only on-screen rows are mounted, keeping them smooth as the wardrobe grows.
 - **Providers** (`src/providers/DatabaseProvider`) — opens the DB, wires repositories/services via React context (`useDb()`).
 - **Features** (`src/features/*`) — repositories (SQL) + pure logic (`outfits/validation`, `ingestion/service`).
 - **DB port** (`src/db/port.ts`) — the one seam that keeps the data layer testable: `ExpoSQLiteAdapter` on device, a `node:sqlite` adapter in tests. Same SQL runs in both.
@@ -58,8 +58,8 @@ apps/mobile/
   test/        nodeSqliteAdapter.ts, run.ts
 ```
 
-## Database (SQLite, migration v1, tracked by PRAGMA user_version)
-`macro_categories`, `garment_classes` (seeded: 7 + 69), `ingestion_records` (UNIQUE `content_hash`), `garments`, `garment_attributes`, `image_metadata`, `outfits`, `outfit_garments` (PK `outfit_id,garment_id`), `preferences`. Foreign keys ON; `ON DELETE CASCADE` from garments/outfits into link + attribute tables. Only paths/metadata are stored — never image binaries. Originals live in `documentDirectory/wardrobe/originals`; processed assets get a separate folder for the future pipeline.
+## Database (SQLite, migrations v1–v2, tracked by PRAGMA user_version)
+`macro_categories`, `garment_classes` (seeded: 7 + 69), `ingestion_records` (UNIQUE `content_hash`), `garments`, `garment_attributes`, `image_metadata`, `outfits`, `outfit_garments` (PK `outfit_id,garment_id`), `preferences`. Foreign keys ON; `ON DELETE CASCADE` from garments/outfits into link + attribute tables. Only paths/metadata are stored — never image binaries. Originals live in `documentDirectory/wardrobe/originals`; processed assets get a separate folder for the future pipeline. Each original's byte size is recorded in the DB (on `ingestion_records` for imports, on `garments.bytes` for manually-added photos), so the Profile storage figure is summed with two O(1) queries — `SUM(ingestion_records.bytes)` + `SUM(garments.bytes WHERE ingestion_id IS NULL)` — each original counted once, instead of stat-ing every file on disk.
 
 ## Ingestion workflow (verified logic)
 Integrated camera (`app/ingest/camera.tsx`, live preview → capture → retake/use → multi-shot session) **or** gallery (multi-select) → review grid (remove individually) → confirm → per-photo: hash → dedupe (UNIQUE) → copy original locally → run detection (placeholder → `MODEL_UNAVAILABLE`) → persist record + image metadata. Each photo commits independently, so an interrupted batch keeps everything already imported and re-running skips duplicates. Captured shots are handed to the review grid via `cameraBuffer` (drained on focus). Progress is shown; the UI is never blocked. History lists every photo with its **NOT FOUND** status; tapping one opens the garment editor pre-filled with that photo (the stored original is referenced, not re-copied) so it can be added to the closet by hand while detection is unavailable. Deleting a garment removes its image file only when the garment owns it — a garment created from an import leaves the shared ingestion original in place.

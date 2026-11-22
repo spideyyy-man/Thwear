@@ -49,16 +49,4 @@ export const ImageService = {
       // swallow: this is best-effort recovery, not a user-facing operation
     }
   },
-
-  async totalOriginalBytes(): Promise<number> {
-    const info = await FileSystem.getInfoAsync(ORIGINALS);
-    if (!info.exists) return 0;
-    const names = await FileSystem.readDirectoryAsync(ORIGINALS);
-    let total = 0;
-    for (const n of names) {
-      const fi = await FileSystem.getInfoAsync(ORIGINALS + n);
-      if (fi.exists && 'size' in fi) total += fi.size as number;
-    }
-    return total;
-  },
 };

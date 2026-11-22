@@ -6,7 +6,6 @@ import { useDb } from '../../src/providers/DatabaseProvider';
 import { AppText, Button, Card, Screen, ScreenHeader, SectionHeader } from '../../src/components/ui';
 import { spacing, useTheme } from '../../src/theme';
 import { getDetectionProvider } from '../../src/detection';
-import { ImageService } from '../../src/services/images';
 import { ALL_CLASSES, GARMENT_CLASSES, MACRO_CATEGORIES, SPECIAL_OUTCOMES, prettyName } from '../../src/taxonomy/taxonomy';
 
 function formatBytes(n: number): string {
@@ -30,16 +29,20 @@ export default function ProfileScreen() {
   const load = useCallback(() => {
     let active = true;
     (async () => {
-      const [pref, bytes, g, i, o] = await Promise.all([
+      // Storage is summed from the DB (O(1)) rather than stat-ing every file: imported originals are
+      // owned by ingestion records, manually-added originals by their garment. Together they cover
+      // every original on disk, each counted once.
+      const [pref, importedBytes, ownedBytes, g, i, o] = await Promise.all([
         prefs.get('confirm_imports'),
-        ImageService.totalOriginalBytes().catch(() => 0),
+        ingestion.totalOriginalBytes(),
+        garments.totalOwnedImageBytes(),
         garments.count(),
         ingestion.count(),
         outfits.count(),
       ]);
       if (!active) return;
       setConfirmImports(pref == null ? true : pref === 'true');
-      setStorage({ bytes, garments: g, imported: i, outfits: o });
+      setStorage({ bytes: importedBytes + ownedBytes, garments: g, imported: i, outfits: o });
     })();
     return () => {
       active = false;

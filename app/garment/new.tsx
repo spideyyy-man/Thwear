@@ -49,6 +49,10 @@ export default function NewGarmentScreen() {
     try {
       const id = newId();
       let imagePath: string | null = null;
+      // Bytes of a file THIS garment copies and owns. Left null when referencing an import original —
+      // that file's size is already counted against its ingestion record, so the storage total never
+      // double-counts it.
+      let imageBytes: number | null = null;
       if (preStoredPath) {
         // Already stored (imported original). Reference it; do not copy. The ingestion link records
         // provenance and marks the file as owned by the ingestion record, not this garment.
@@ -57,6 +61,7 @@ export default function NewGarmentScreen() {
         await ImageService.ensureDirs();
         const saved = await ImageService.saveOriginal(imageUri, id);
         imagePath = saved.path;
+        imageBytes = saved.bytes;
       }
       const ts = nowIso();
       await garments.create({
@@ -67,6 +72,7 @@ export default function NewGarmentScreen() {
         notes: notes.trim() || null,
         image_path: imagePath,
         ingestion_id: preStoredPath ? ingestionId : null,
+        bytes: imageBytes,
         created_at: ts,
         updated_at: ts,
       });
