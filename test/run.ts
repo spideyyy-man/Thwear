@@ -14,6 +14,8 @@ import type { DetectionProvider, DetectionResult } from '../src/detection';
 import { IngestionService } from '../src/features/ingestion/service';
 import type { ImageStore, ImportItem } from '../src/features/ingestion/service';
 import { validateOutfit } from '../src/features/outfits/validation';
+import { validateGarment } from '../src/features/garments/validation';
+import { garmentLabel } from '../src/features/garments/display';
 import { newId, nowIso } from '../src/services/ids';
 import { pushCapturedPhotos, drainCapturedPhotos, clearCapturedPhotos, pendingCaptureCount } from '../src/features/ingestion/cameraBuffer';
 
@@ -378,6 +380,61 @@ async function main() {
     // Deleting the garment cascades its attributes away (FK ON DELETE CASCADE).
     await agr.remove(aid);
     ok('attributes: deleting a garment cascades its attributes', Object.keys(await agr.getAttributes(aid)).length === 0);
+  }
+
+  // --- Inventory-first entry: unnamed garments + season preservation ------------------------
+  // A garment needs only photo + colour + category. Names are optional ('' in the NOT NULL column),
+  // displayed via garmentLabel's colour + category fallback, and season is no longer edited.
+  {
+    const udb = new NodeSqliteDB();
+    await migrate(udb);
+    await seedTaxonomy(udb);
+    const ugr = new GarmentRepository(udb);
+    const uid = newId();
+    await ugr.createWithAttributes(
+      { id: uid, class_id: 201, color: 'Navy', image_path: '/fake/jeans.jpg', created_at: nowIso(), updated_at: nowIso() },
+      { brand: '', material: '' },
+    );
+    const unnamed = await ugr.getById(uid);
+    ok('unnamed: garment saves without a name', unnamed != null && unnamed.name === '');
+    ok('unnamed: stable id preserved', unnamed?.id === uid);
+    ok('unnamed: label falls back to colour + category', unnamed != null && garmentLabel(unnamed) === 'Navy Jeans');
+    ok('unnamed: label uses name when given', garmentLabel({ name: '  Fave jeans ', color: 'Navy', class_id: 201 }) === 'Fave jeans');
+    ok('unnamed: label with nothing set is not empty', garmentLabel({ name: '', color: null, class_id: null }) === 'Untitled garment');
+    ok('unnamed: blank name is stored as empty', await (async () => {
+      const wid = newId();
+      await ugr.create({ id: wid, class_id: 101, name: '   ', color: 'Red', created_at: nowIso(), updated_at: nowIso() });
+      return (await ugr.getById(wid))?.name === '';
+    })());
+
+    // Editing: naming then un-naming round-trips; colour is still searchable on unnamed rows.
+    await ugr.update(uid, { name: 'Weekend jeans' }, nowIso());
+    ok('unnamed: edit adds a name', (await ugr.getById(uid))?.name === 'Weekend jeans');
+    await ugr.update(uid, { name: '' }, nowIso());
+    ok('unnamed: edit clears the name', (await ugr.getById(uid))?.name === '');
+    ok('unnamed: search by colour finds unnamed garments', (await ugr.query({ search: 'navy' })).some((g) => g.id === uid));
+    ok('unnamed: search by category finds unnamed garments', (await ugr.query({ search: 'jeans' })).some((g) => g.id === uid));
+    await ugr.create({ id: newId(), class_id: 101, name: 'Alpha Tee', color: 'White', created_at: nowIso(), updated_at: nowIso() });
+    const sorted = await ugr.query({ sort: 'name' });
+    ok('unnamed: name sort puts unnamed garments last', sorted[0]?.name === 'Alpha Tee' && sorted[sorted.length - 1]?.name === '');
+
+    // Season: no longer collected, but an existing value survives an edit that omits it.
+    await ugr.setAttributes(uid, { season: 'Winter' }, nowIso());
+    await ugr.setAttributes(uid, { brand: 'Levi', material: 'Denim' }, nowIso());
+    const kept = await ugr.getAttributes(uid);
+    ok('season: existing season survives an edit without it', kept.season === 'Winter' && kept.brand === 'Levi');
+
+    // Outfit builder: an unnamed garment can be part of an outfit.
+    const uor = new OutfitRepository(udb);
+    const oid = newId();
+    await uor.create({ id: oid, name: 'Weekend', created_at: nowIso(), updated_at: nowIso() }, [uid, sorted[0]!.id]);
+    ok('unnamed: outfit includes unnamed garment', (await uor.getWithGarments(oid))?.garments.some((g) => g.id === uid) === true);
+
+    // Validation: photo + colour + category are the only required fields.
+    ok('validateGarment: photo + colour + category is enough', validateGarment({ hasPhoto: true, color: 'Navy', classId: 201 }).ok);
+    const missing = validateGarment({ hasPhoto: false, color: ' ', classId: null });
+    ok('validateGarment: flags missing photo, colour and category', !missing.ok && missing.errors.length === 3);
+    ok('validateGarment: edit skips the photo requirement', validateGarment({ hasPhoto: false, color: 'Navy', classId: 201 }, { requirePhoto: false }).ok);
   }
 
   // --- Closet combined query: search + category + availability + sort (Phase 3) ---------------

@@ -23,6 +23,7 @@ import { OCCASIONS } from '../../src/features/outfits/validation';
 import { classById, prettyName } from '../../src/taxonomy/taxonomy';
 import type { Garment } from '../../src/features/garments/types';
 import type { OutfitWithGarments } from '../../src/features/outfits/types';
+import { garmentLabel } from '../../src/features/garments/display';
 
 export default function OutfitDetailScreen() {
   const t = useTheme();
@@ -219,7 +220,7 @@ export default function OutfitDetailScreen() {
                       <Ionicons name="add" size={14} color={t.onAccent} />
                     </View>
                   </View>
-                  <AppText variant="caption" numberOfLines={1} style={{ marginTop: 4 }}>{g.name}</AppText>
+                  <AppText variant="caption" numberOfLines={1} style={{ marginTop: 4 }}>{garmentLabel(g)}</AppText>
                 </Pressable>
               ))}
             </View>
@@ -246,7 +247,7 @@ export default function OutfitDetailScreen() {
               ) : null}
             </View>
             <Pressable style={{ flex: 1 }} onPress={() => router.push(`/garment/${g.id}`)}>
-              <AppText variant="body">{g.name}</AppText>
+              <AppText variant="body">{garmentLabel(g)}</AppText>
               <AppText variant="caption" color={t.muted}>
                 {g.class_id ? prettyName(classById(g.class_id)?.name ?? 'unknown') : 'Uncategorised'}
               </AppText>

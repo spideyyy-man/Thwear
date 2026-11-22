@@ -4,12 +4,13 @@ import { Image } from 'expo-image';
 import * as ImagePicker from 'expo-image-picker';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useDb } from '../../src/providers/DatabaseProvider';
-import { AppText, Button, Card, Chip, Screen, TextField } from '../../src/components/ui';
+import { AppText, Button, Card, Screen, TextField } from '../../src/components/ui';
 import { ClassPicker } from '../../src/components/ClassPicker';
-import { ColorPicker, SEASONS } from '../../src/components/ColorPicker';
+import { ColorPicker } from '../../src/components/ColorPicker';
 import { radius, spacing, useTheme } from '../../src/theme';
 import { ImageService } from '../../src/services/images';
 import { newId, nowIso } from '../../src/services/ids';
+import { validateGarment } from '../../src/features/garments/validation';
 
 export default function NewGarmentScreen() {
   const t = useTheme();
@@ -23,7 +24,6 @@ export default function NewGarmentScreen() {
   const [color, setColor] = useState('');
   const [brand, setBrand] = useState('');
   const [material, setMaterial] = useState('');
-  const [season, setSeason] = useState('');
   const [notes, setNotes] = useState('');
   const [imageUri, setImageUri] = useState<string | null>(params.imagePath ?? null);
   // A path to an already-stored original (from an import). While set, saving references it and links
@@ -57,8 +57,9 @@ export default function NewGarmentScreen() {
   }
 
   async function save() {
-    if (name.trim().length === 0) {
-      Alert.alert('Name required', 'Give this garment a name.');
+    const check = validateGarment({ hasPhoto: imageUri != null, classId, color });
+    if (!check.ok) {
+      Alert.alert('Almost there', check.errors.join('\n'));
       return;
     }
     setSaving(true);
@@ -93,7 +94,7 @@ export default function NewGarmentScreen() {
           created_at: ts,
           updated_at: ts,
         },
-        { brand: brand.trim(), material: material.trim(), season: season.trim() },
+        { brand: brand.trim(), material: material.trim() },
       );
       router.replace(`/garment/${id}`);
     } catch (e) {
@@ -105,35 +106,13 @@ export default function NewGarmentScreen() {
 
   return (
     <Screen scroll>
-      <Field label="Name">
-        <TextField value={name} onChangeText={setName} placeholder="e.g. Navy Oxford Shirt" autoFocus />
-      </Field>
-      <Field label="Category">
-        <ClassPicker value={classId} onChange={setClassId} />
-      </Field>
-      <Field label="Colour">
-        <ColorPicker value={color} onChange={setColor} />
-        <TextField value={color} onChangeText={setColor} placeholder="Or type a custom colour" />
-      </Field>
-      <Field label="Season">
-        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm }}>
-          {SEASONS.map((s) => (
-            <Chip key={s} label={s} selected={season === s} onPress={() => setSeason((prev) => (prev === s ? '' : s))} />
-          ))}
-        </View>
-      </Field>
-      <Field label="Brand">
-        <TextField value={brand} onChangeText={setBrand} placeholder="Optional, e.g. Uniqlo" />
-      </Field>
-      <Field label="Material">
-        <TextField value={material} onChangeText={setMaterial} placeholder="Optional, e.g. Cotton" />
-      </Field>
-      <Field label="Notes">
-        <TextField value={notes} onChangeText={setNotes} placeholder="Optional" multiline />
-      </Field>
-      <Field label="Photo (optional)">
+      <Field label="Photo">
         {imageUri ? (
-          <Image source={{ uri: imageUri }} style={{ width: '100%', height: 220, borderRadius: radius.md }} contentFit="cover" />
+          <Image
+            source={{ uri: imageUri }}
+            style={{ width: '100%', aspectRatio: 3 / 4, borderRadius: radius.md, backgroundColor: t.bgElevated }}
+            contentFit="contain"
+          />
         ) : (
           <Card style={{ alignItems: 'center', paddingVertical: spacing.xl }}>
             <AppText variant="body" color={t.muted}>No photo</AppText>
@@ -143,6 +122,25 @@ export default function NewGarmentScreen() {
           <Button title={imageUri ? 'Change' : 'Choose'} variant="secondary" onPress={pickImage} style={{ flex: 1 }} />
           <Button title="Camera" variant="secondary" onPress={takePhoto} style={{ flex: 1 }} />
         </View>
+      </Field>
+      <Field label="Category">
+        <ClassPicker value={classId} onChange={setClassId} />
+      </Field>
+      <Field label="Colour">
+        <ColorPicker value={color} onChange={setColor} />
+        <TextField value={color} onChangeText={setColor} placeholder="Or type a custom colour" />
+      </Field>
+      <Field label="Name (optional)">
+        <TextField value={name} onChangeText={setName} placeholder="e.g. Navy Oxford Shirt" />
+      </Field>
+      <Field label="Brand (optional)">
+        <TextField value={brand} onChangeText={setBrand} placeholder="e.g. Uniqlo" />
+      </Field>
+      <Field label="Material (optional)">
+        <TextField value={material} onChangeText={setMaterial} placeholder="e.g. Cotton" />
+      </Field>
+      <Field label="Notes (optional)">
+        <TextField value={notes} onChangeText={setNotes} multiline />
       </Field>
 
       <Button title="Save garment" onPress={save} loading={saving} />

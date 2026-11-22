@@ -1,6 +1,7 @@
 export interface Garment {
   id: string;
   class_id: number | null;
+  /** Optional user label; '' when unnamed (column is NOT NULL). Display via garmentLabel(). */
   name: string;
   color: string | null;
   notes: string | null;
@@ -16,7 +17,7 @@ export interface Garment {
 export interface NewGarment {
   id: string;
   class_id?: number | null;
-  name: string;
+  name?: string;
   color?: string | null;
   notes?: string | null;
   image_path?: string | null;
