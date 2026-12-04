@@ -637,6 +637,31 @@ async function main() {
     }
   }
 
+  // --- Interrupted upgrade, imported-photo links, search --------------------------------------
+  {
+    const db = new NodeSqliteDB(':memory:');
+    await migrate(db);
+    await db.execAsync('PRAGMA user_version = 2'); // column added, version never written
+    ok('migrate: a database left half-upgraded still opens', (await migrate(db)) === latest);
+    await seedTaxonomy(db);
+    const ing = new IngestionRepository(db);
+    const gr = new GarmentRepository(db);
+    const recId = newId();
+    await ing.insert({
+      id: recId, image_id: newId(), source: 'gallery', original_path: '/p.jpg', content_hash: 'LINKS1',
+      detection_provider: 'placeholder', detection_status: 'MODEL_UNAVAILABLE', created_at: nowIso(),
+    });
+    ok('imports: a new photo has no garments', (await ing.list(-1))[0]?.garment_count === 0);
+    for (let i = 0; i < 2; i++) {
+      await gr.create({ id: newId(), class_id: 101, ingestion_id: recId, image_path: '/p.jpg', created_at: nowIso(), updated_at: nowIso() });
+    }
+    ok('imports: one photo can hold several garments', (await ing.list(-1))[0]?.garment_count === 2);
+    ok('imports: garments are listed by their photo', (await gr.listByIngestion(recId)).length === 2);
+    ok('closet: searching the displayed class name matches', (await gr.query({ search: 't shirt' })).length === 2);
+    ok('closet: limit -1 returns everything', (await gr.query({ limit: -1 })).length === 2);
+    db.close();
+  }
+
   console.log(`\nCHECKS PASSED: ${passed}`);
   log.forEach((l) => console.log('  ' + l));
   console.log('\nALL MOBILE DATA-LAYER + LOGIC TESTS PASSED');

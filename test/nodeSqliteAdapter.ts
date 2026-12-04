@@ -2,9 +2,11 @@
    Lets the real schema + repositories run off-device for genuine verification. */
 import { DatabaseSync } from 'node:sqlite';
 import type { SQLiteDB, SqlParam, SQLiteRunResult } from '../src/db/port';
+import { serialQueue } from '../src/db/serialize';
 
 export class NodeSqliteDB implements SQLiteDB {
   private db: DatabaseSync;
+  private readonly queue = serialQueue();
   /** Defaults to an in-memory DB; pass a file path to exercise real cross-connection persistence. */
   constructor(path = ':memory:') {
     this.db = new DatabaseSync(path);
@@ -28,14 +30,16 @@ export class NodeSqliteDB implements SQLiteDB {
     const row = this.db.prepare(sql).get(...params);
     return (row ?? null) as T | null;
   }
-  async withTransactionAsync(fn: () => Promise<void>): Promise<void> {
-    this.db.exec('BEGIN');
-    try {
-      await fn();
-      this.db.exec('COMMIT');
-    } catch (e) {
-      this.db.exec('ROLLBACK');
-      throw e;
-    }
+  withTransactionAsync(fn: () => Promise<void>): Promise<void> {
+    return this.queue(async () => {
+      this.db.exec('BEGIN');
+      try {
+        await fn();
+        this.db.exec('COMMIT');
+      } catch (e) {
+        this.db.exec('ROLLBACK');
+        throw e;
+      }
+    });
   }
 }

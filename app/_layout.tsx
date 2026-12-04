@@ -1,9 +1,25 @@
-import { Stack } from 'expo-router';
+import { Stack, type ErrorBoundaryProps } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
+import { View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { DatabaseProvider } from '../src/providers/DatabaseProvider';
-import { useTheme } from '../src/theme';
+import { UndoProvider } from '../src/components/Undo';
+import { AppText, Button } from '../src/components/ui';
+import { spacing, useTheme } from '../src/theme';
+
+/** Shown instead of a blank or red screen when a screen crashes. */
+export function ErrorBoundary({ error, retry }: ErrorBoundaryProps) {
+  const t = useTheme();
+  return (
+    <View style={{ flex: 1, backgroundColor: t.bg, padding: spacing.xl, justifyContent: 'center', gap: spacing.lg }}>
+      <AppText variant="title">Something went wrong</AppText>
+      <AppText variant="body" color={t.muted}>Your wardrobe is stored on this device and has not been deleted.</AppText>
+      <AppText variant="caption" color={t.muted}>{error.message}</AppText>
+      <Button title="Try again" onPress={() => void retry()} />
+    </View>
+  );
+}
 
 function ThemedStack() {
   const t = useTheme();
@@ -11,7 +27,8 @@ function ThemedStack() {
     <Stack
       screenOptions={{
         headerStyle: { backgroundColor: t.bg },
-        headerTitleStyle: { color: t.text },
+        headerShadowVisible: false,
+        headerTitleStyle: { color: t.text, fontFamily: 'serif' },
         headerTintColor: t.accent,
         contentStyle: { backgroundColor: t.bg },
       }}
@@ -19,12 +36,13 @@ function ThemedStack() {
       <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
       <Stack.Screen name="ingest/index" options={{ title: 'Add photos', presentation: 'modal' }} />
       <Stack.Screen name="ingest/camera" options={{ headerShown: false, presentation: 'fullScreenModal' }} />
-      <Stack.Screen name="ingest/history" options={{ title: 'Ingestion history' }} />
+      <Stack.Screen name="ingest/history" options={{ title: 'Imported photos' }} />
       <Stack.Screen name="ingest/photo/[id]" options={{ title: 'Imported photo' }} />
       <Stack.Screen name="garment/new" options={{ title: 'New garment', presentation: 'modal' }} />
       <Stack.Screen name="garment/[id]" options={{ title: 'Garment' }} />
       <Stack.Screen name="outfit/new" options={{ title: 'New outfit', presentation: 'modal' }} />
       <Stack.Screen name="outfit/[id]" options={{ title: 'Outfit' }} />
+      <Stack.Screen name="insights" options={{ title: 'Insights' }} />
     </Stack>
   );
 }
@@ -34,8 +52,10 @@ export default function RootLayout() {
     <GestureHandlerRootView style={{ flex: 1 }}>
       <SafeAreaProvider>
         <DatabaseProvider>
-          <StatusBar style="auto" />
-          <ThemedStack />
+          <UndoProvider>
+            <StatusBar style="auto" />
+            <ThemedStack />
+          </UndoProvider>
         </DatabaseProvider>
       </SafeAreaProvider>
     </GestureHandlerRootView>

@@ -1,145 +1,231 @@
 import React, { useCallback, useState } from 'react';
-import { Alert, Switch, View } from 'react-native';
-import { Image } from 'expo-image';
-import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
+import { Alert, Pressable, View } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import * as ImagePicker from 'expo-image-picker';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useDb } from '../../src/providers/DatabaseProvider';
-import { AppText, Button, Card, LoadingView, Screen, TextField } from '../../src/components/ui';
+import { AppText, Button, Chip, EmptyState, LoadingView, Screen, TextField } from '../../src/components/ui';
 import { ClassPicker } from '../../src/components/ClassPicker';
 import { ColorPicker } from '../../src/components/ColorPicker';
+import { GarmentThumb } from '../../src/components/GarmentThumb';
+import { CropModal } from '../../src/components/CropModal';
+import { Suggestions } from '../../src/components/Suggestions';
+import { useUndo } from '../../src/components/Undo';
+import { LoadError, confirmDestructive, useAction, useLoad, useUnsavedGuard } from '../../src/components/screen-helpers';
 import { radius, spacing, useTheme } from '../../src/theme';
-import { nowIso } from '../../src/services/ids';
+import { newId, nowIso } from '../../src/services/ids';
 import { ImageService } from '../../src/services/images';
-import type { Garment } from '../../src/features/garments/types';
 import { garmentLabel } from '../../src/features/garments/display';
 import { garmentEditChanges, garmentEditForm, validateGarmentEdit, type GarmentEditForm } from '../../src/features/garments/edit';
+import { snapshotGarments } from '../../src/features/undo/snapshot';
+import { classById, prettyName } from '../../src/taxonomy/taxonomy';
 
 export default function GarmentDetailScreen() {
   const t = useTheme();
   const router = useRouter();
   const { id } = useLocalSearchParams<{ id: string }>();
-  const { garments } = useDb();
-  const [g, setG] = useState<Garment | null>(null);
-  const [loaded, setLoaded] = useState(false);
-  const [name, setName] = useState('');
-  const [classId, setClassId] = useState<number | null>(null);
-  const [color, setColor] = useState('');
-  const [brand, setBrand] = useState('');
-  const [material, setMaterial] = useState('');
-  const [notes, setNotes] = useState('');
-  const [available, setAvailable] = useState(true);
-  const [saving, setSaving] = useState(false);
-  // The form exactly as loaded; save() diffs against it so untouched (incl. legacy) fields are never rewritten.
-  const [initial, setInitial] = useState<GarmentEditForm | null>(null);
+  const { db, garments } = useDb();
+  const undo = useUndo();
+  // null = viewing. While editing it holds the unsaved values.
+  const [form, setForm] = useState<GarmentEditForm | null>(null);
+  const { busy, run } = useAction();
+  const [cropping, setCropping] = useState(false);
 
-  const load = useCallback(() => {
-    let active = true;
-    (async () => {
-      const row = id ? await garments.getById(id) : null;
-      const attrs = id && row ? await garments.getAttributes(id) : {};
-      if (!active) return;
-      setG(row);
-      setLoaded(true);
-      if (row) {
-        const form = garmentEditForm(row, attrs);
-        setInitial(form);
-        setName(form.name);
-        setClassId(form.classId);
-        setColor(form.color);
-        setNotes(form.notes);
-        setAvailable(form.available);
-        setBrand(form.brand);
-        setMaterial(form.material);
-      }
-    })();
-    return () => {
-      active = false;
-    };
-  }, [id, garments]);
+  const fetcher = useCallback(async () => {
+    const row = await garments.getById(id);
+    if (!row) return { row: null, attrs: {}, wears: 0, brands: [] as string[], materials: [] as string[] };
+    const attrs = await garments.getAttributes(id);
+    const worn = await db.getFirstAsync<{ n: number }>('SELECT COUNT(*) AS n FROM wear_log_garments WHERE garment_id = ?', [id]);
+    const { brands, materials } = await garments.filterOptions();
+    return { row, attrs, wears: worn?.n ?? 0, brands, materials };
+  }, [db, garments, id]);
+  const { data, error, reload } = useLoad(fetcher);
 
-  useFocusEffect(load);
+  const initial: GarmentEditForm | null = data?.row ? garmentEditForm(data.row, data.attrs) : null;
+  const changes = initial && form ? garmentEditChanges(initial, form) : null;
+  const dirty = !!changes && Object.keys(changes.patch).length + Object.keys(changes.attrs).length > 0;
+  const allowLeave = useUnsavedGuard(dirty);
 
-  if (!loaded) return <LoadingView />;
-  if (!g) {
+  if (error) return <Screen><LoadError message={error} onRetry={reload} /></Screen>;
+  if (!data) return <LoadingView />;
+  const g = data.row;
+  if (!g || !initial) {
     return (
       <Screen>
-        <AppText variant="heading">Garment not found</AppText>
-        <Button title="Back" variant="secondary" onPress={() => router.back()} />
+        <EmptyState icon="shirt-outline" title="Garment not found" message="It may have been deleted." action={<Button title="Back" onPress={() => router.back()} />} />
       </Screen>
     );
   }
+  const attrs = data.attrs as { brand?: string; material?: string; season?: string };
+  const set = (patch: Partial<GarmentEditForm>) => setForm((v) => (v ? { ...v, ...patch } : v));
 
-  async function save() {
-    if (!initial) return;
-    const changes = garmentEditChanges(initial, { name, classId, color, notes, available, brand, material });
+  function save() {
+    if (!changes) return;
+    if (!dirty) {
+      setForm(null);
+      return;
+    }
     const check = validateGarmentEdit(changes);
     if (!check.ok) {
       Alert.alert('Almost there', check.errors.join('\n'));
       return;
     }
-    setSaving(true);
-    try {
-      // Season is never in `changes.attrs`, and attributes are written per key, so stored seasons survive.
-      await garments.updateWithAttributes(g!.id, changes.patch, changes.attrs, nowIso());
-      Alert.alert('Saved', 'Garment updated.');
-      load();
-    } catch (e) {
-      Alert.alert('Could not save', e instanceof Error ? e.message : String(e));
-    } finally {
-      setSaving(false);
-    }
+    void run(async () => {
+      await garments.updateWithAttributes(id, changes.patch, changes.attrs, nowIso());
+      setForm(null);
+      reload();
+    }, 'Could not save');
   }
 
-  function remove() {
-    Alert.alert('Delete garment', `Delete “${garmentLabel(g!)}”? This removes it from any outfits too.`, [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Delete',
-        style: 'destructive',
-        onPress: async () => {
-          // Remove the row, then clean up its image file if the garment owned it (a garment created
-          // from an import shares the ingestion original, so that file is kept).
-          const { orphanImagePath } = await garments.removeWithImage(g!.id);
-          if (orphanImagePath) await ImageService.deleteFile(orphanImagePath);
-          router.back();
-        },
-      },
-    ]);
+  const change = (action: () => Promise<unknown>) =>
+    run(async () => {
+      await action();
+      reload();
+    }, 'Could not save');
+
+  /** Store the new file first, then repoint the row, then drop the old file. A failure keeps the old photo. */
+  async function applyPhoto(makeCopy: () => Promise<{ path: string; bytes: number | null }>) {
+    const saved = await makeCopy();
+    let orphan: string | null;
+    try {
+      ({ orphanImagePath: orphan } = await garments.replaceImage(id, saved.path, saved.bytes, nowIso()));
+    } catch (e) {
+      await ImageService.deleteFile(saved.path);
+      throw e;
+    }
+    if (orphan) await ImageService.deleteFile(orphan);
+    reload();
+  }
+
+  const replacePhoto = (source: 'library' | 'camera') =>
+    run(async () => {
+      const permission =
+        source === 'camera' ? await ImagePicker.requestCameraPermissionsAsync() : await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!permission.granted) {
+        Alert.alert('Permission needed', `Allow ${source === 'camera' ? 'camera' : 'photo'} access in Settings to change the photo.`);
+        return;
+      }
+      const options: ImagePicker.ImagePickerOptions = { quality: 0.9, mediaTypes: ['images'], allowsEditing: true };
+      const result =
+        source === 'camera' ? await ImagePicker.launchCameraAsync(options) : await ImagePicker.launchImageLibraryAsync(options);
+      const uri = result.canceled ? null : result.assets[0]?.uri;
+      if (!uri) return;
+      await applyPhoto(async () => {
+        await ImageService.ensureDirs();
+        return ImageService.saveOriginal(uri, newId());
+      });
+    }, 'Could not change the photo');
+
+  const rotate = () => run(() => applyPhoto(() => ImageService.rotate(g.image_path!, newId())), 'Could not rotate the photo');
+
+  const remove = () =>
+    confirmDestructive('Delete garment', `Delete “${garmentLabel(g)}”? It is also removed from outfits and wear history.`, 'Delete', () =>
+      void run(async () => {
+        const restore = await snapshotGarments(db, [id]);
+        const { orphanImagePath } = await garments.removeWithImage(id);
+        undo.offer({
+          message: `Deleted ${garmentLabel(g)}`,
+          undo: restore,
+          commit: async () => {
+            if (orphanImagePath) await ImageService.deleteFile(orphanImagePath);
+          },
+        });
+        allowLeave();
+        router.back();
+      }, 'Could not delete'),
+    );
+
+  const photo = (
+    <GarmentThumb uri={g.image_path} full fit="contain" iconSize={48} label={`Photo of ${garmentLabel(g)}`} style={{ aspectRatio: 3 / 4, borderRadius: radius.lg }} />
+  );
+
+  if (!form) {
+    const status = g.in_laundry ? 'laundry' : g.available ? 'available' : 'unavailable';
+    const setStatus = (next: typeof status) =>
+      void change(() => (next === 'laundry' ? garments.setLaundryMany([id], nowIso()) : garments.setAvailable(id, next === 'available', nowIso())));
+    const category = g.class_id ? prettyName(classById(g.class_id)?.name ?? 'unknown') : 'Uncategorised';
+    const details: [string, string | null | undefined][] = [
+      ['Colour', g.color], ['Brand', attrs.brand], ['Material', attrs.material], ['Season', attrs.season], ['Notes', g.notes],
+      ['Worn', `${data.wears} time${data.wears === 1 ? '' : 's'}`],
+      ['Added', new Date(g.created_at).toLocaleDateString()],
+      ['Updated', new Date(g.updated_at).toLocaleDateString()],
+    ];
+    return (
+      <Screen scroll>
+        {photo}
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.md }}>
+          <View style={{ flex: 1, gap: spacing.xs }}>
+            <AppText variant="eyebrow" color={t.muted}>{category}</AppText>
+            <AppText variant="title">{garmentLabel(g)}</AppText>
+          </View>
+          <Pressable
+            onPress={() => void change(() => garments.setFavorite(id, !g.favorite, nowIso()))}
+            accessibilityRole="button"
+            accessibilityLabel={g.favorite ? 'Remove from favourites' : 'Add to favourites'}
+            accessibilityState={{ selected: !!g.favorite }}
+            style={{ width: 48, height: 48, alignItems: 'center', justifyContent: 'center' }}
+          >
+            <Ionicons name={g.favorite ? 'heart' : 'heart-outline'} size={26} color={t.accent} />
+          </Pressable>
+        </View>
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.md }}>
+          <Chip label="Available" selected={status === 'available'} onPress={() => setStatus('available')} />
+          <Chip label="In laundry" selected={status === 'laundry'} onPress={() => setStatus('laundry')} />
+          <Chip label="Unavailable" selected={status === 'unavailable'} onPress={() => setStatus('unavailable')} />
+        </View>
+        <View>
+          {details.filter(([, v]) => v).map(([label, v]) => (
+            <View key={label} style={{ flexDirection: 'row', gap: spacing.lg, paddingVertical: spacing.md, borderTopWidth: 1, borderTopColor: t.border }}>
+              <AppText variant="eyebrow" color={t.muted} style={{ width: 84, paddingTop: 3 }}>{label}</AppText>
+              <AppText variant="body" style={{ flex: 1 }}>{v}</AppText>
+            </View>
+          ))}
+        </View>
+        <Button title="Edit" onPress={() => setForm(initial)} />
+        <Button title="Delete garment" variant="ghost" onPress={remove} disabled={busy} />
+      </Screen>
+    );
   }
 
   return (
     <Screen scroll>
+      {photo}
+      <View style={{ flexDirection: 'row', gap: spacing.sm }}>
+        <Button title="Library" variant="secondary" disabled={busy} onPress={() => void replacePhoto('library')} style={{ flex: 1 }} />
+        <Button title="Camera" variant="secondary" disabled={busy} onPress={() => void replacePhoto('camera')} style={{ flex: 1 }} />
+      </View>
+      <View style={{ flexDirection: 'row', gap: spacing.sm }}>
+        <Button title="Rotate" variant="secondary" disabled={busy || !g.image_path} onPress={() => void rotate()} style={{ flex: 1 }} />
+        <Button title="Crop" variant="secondary" disabled={busy || !g.image_path} onPress={() => setCropping(true)} style={{ flex: 1 }} />
+      </View>
       {g.image_path ? (
-        <Image
-          source={{ uri: g.image_path }}
-          style={{ width: '100%', aspectRatio: 3 / 4, borderRadius: radius.lg, backgroundColor: t.bgElevated }}
-          contentFit="contain"
+        <CropModal
+          uri={g.image_path}
+          visible={cropping}
+          onClose={() => setCropping(false)}
+          onApply={(trim) => void run(() => applyPhoto(() => ImageService.crop(g.image_path!, trim, newId())), 'Could not crop the photo')}
         />
-      ) : (
-        <Card style={{ alignItems: 'center', paddingVertical: spacing.xxl }}>
-          <AppText variant="body" color={t.muted}>No photo</AppText>
-        </Card>
-      )}
+      ) : null}
 
-      <Field label="Category"><ClassPicker value={classId} onChange={setClassId} /></Field>
+      <Field label="Category"><ClassPicker value={form.classId} onChange={(classId) => set({ classId })} /></Field>
       <Field label="Colour">
-        <ColorPicker value={color} onChange={setColor} />
-        <TextField value={color} onChangeText={setColor} placeholder="Or type a custom colour" />
+        <ColorPicker value={form.color} onChange={(color) => set({ color })} />
+        <TextField value={form.color} onChangeText={(color) => set({ color })} placeholder="Or type a custom colour" />
       </Field>
-      <Field label="Name (optional)"><TextField value={name} onChangeText={setName} placeholder={garmentLabel({ name: '', color, class_id: classId })} /></Field>
-      <Field label="Brand"><TextField value={brand} onChangeText={setBrand} placeholder="Optional" /></Field>
-      <Field label="Material"><TextField value={material} onChangeText={setMaterial} placeholder="Optional" /></Field>
-      <Field label="Notes"><TextField value={notes} onChangeText={setNotes} multiline placeholder="Optional" /></Field>
+      <Field label="Name"><TextField label="Name" value={form.name} onChangeText={(name) => set({ name })} placeholder="Optional" /></Field>
+      <Field label="Brand">
+        <TextField label="Brand" value={form.brand} onChangeText={(brand) => set({ brand })} placeholder="Optional" />
+        <Suggestions value={form.brand} options={data.brands} onPick={(brand) => set({ brand })} />
+      </Field>
+      <Field label="Material">
+        <TextField label="Material" value={form.material} onChangeText={(material) => set({ material })} placeholder="Optional" />
+        <Suggestions value={form.material} options={data.materials} onPick={(material) => set({ material })} />
+      </Field>
+      <Field label="Season"><TextField label="Season" value={form.season} onChangeText={(season) => set({ season })} placeholder="Optional" /></Field>
+      <Field label="Notes"><TextField label="Notes" value={form.notes} onChangeText={(notes) => set({ notes })} multiline placeholder="Optional" /></Field>
 
-      <Card style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-        <View style={{ flex: 1, paddingRight: spacing.md }}>
-          <AppText variant="body">Available</AppText>
-          <AppText variant="caption" color={t.muted}>Unavailable garments stay in your closet but are flagged.</AppText>
-        </View>
-        <Switch value={available} onValueChange={setAvailable} trackColor={{ true: t.accent, false: t.border }} />
-      </Card>
-
-      <Button title="Save changes" onPress={save} loading={saving} />
-      <Button title="Delete garment" variant="danger" onPress={remove} />
+      <Button title="Save changes" onPress={save} loading={busy} />
+      <Button title="Cancel" variant="ghost" onPress={() => setForm(null)} />
     </Screen>
   );
 }
@@ -148,7 +234,7 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
   const t = useTheme();
   return (
     <View style={{ gap: spacing.sm }}>
-      <AppText variant="label" color={t.muted}>{label}</AppText>
+      <AppText variant="eyebrow" color={t.muted}>{label}</AppText>
       {children}
     </View>
   );

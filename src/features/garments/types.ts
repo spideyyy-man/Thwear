@@ -10,6 +10,8 @@ export interface Garment {
   /** Bytes of the original photo this garment owns on disk; NULL when it references an import original. */
   bytes: number | null;
   available: number; // 1 | 0
+  favorite: number; // 1 | 0
+  in_laundry: number; // 1 | 0; always unavailable while 1
   created_at: string;
   updated_at: string;
 }
@@ -35,6 +37,7 @@ export interface GarmentUpdate {
   notes?: string | null;
   image_path?: string | null;
   available?: number;
+  in_laundry?: number;
 }
 
 export interface MacroCount {
@@ -52,6 +55,11 @@ export interface GarmentQuery {
   macroId?: number | null;
   /** When true, only garments flagged available are returned. */
   availableOnly?: boolean;
+  favoritesOnly?: boolean;
+  laundryOnly?: boolean;
+  /** Exact colour / brand, case-insensitive. */
+  color?: string | null;
+  brand?: string | null;
   sort?: GarmentSort;
   limit?: number;
   offset?: number;

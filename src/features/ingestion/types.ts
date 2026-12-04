@@ -17,6 +17,10 @@ export interface IngestionRecord {
   created_at: string;
 }
 
+export interface IngestionListItem extends IngestionRecord {
+  garment_count: number;
+}
+
 export interface NewIngestionRecord {
   id: string;
   image_id: string;

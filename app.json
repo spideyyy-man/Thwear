@@ -9,7 +9,8 @@
     "android": {
       "package": "com.wardrobeos.app",
       "adaptiveIcon": {
-        "backgroundColor": "#0E0E12"
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#1C1916"
       },
       "permissions": [
         "CAMERA",
@@ -36,10 +37,24 @@
         }
       ],
       "expo-asset",
-      "expo-font"
+      "expo-font",
+      "expo-image",
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/splash-icon.png",
+          "imageWidth": 160,
+          "backgroundColor": "#F6F3EE",
+          "dark": {
+            "image": "./assets/splash-icon-dark.png",
+            "backgroundColor": "#12100E"
+          }
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true
-    }
+    },
+    "icon": "./assets/icon.png"
   }
 }

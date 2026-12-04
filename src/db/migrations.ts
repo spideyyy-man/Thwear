@@ -128,6 +128,72 @@ export const MIGRATIONS: Migration[] = [
     // gated by user_version — no data is touched or lost.
     up: `ALTER TABLE outfits ADD COLUMN occasion TEXT;`,
   },
+  {
+    version: 4,
+    name: 'planner_and_wear_history',
+    // Plans (intent) and wear log (fact) are separate. Dates are local calendar days, 'YYYY-MM-DD'.
+    // wear_log_garments snapshots what was worn, so editing an outfit never rewrites history.
+    up: `
+      CREATE TABLE IF NOT EXISTS outfit_plans (
+        date TEXT PRIMARY KEY,
+        outfit_id TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (outfit_id) REFERENCES outfits(id) ON DELETE CASCADE
+      );
+      CREATE TABLE IF NOT EXISTS wear_log (
+        id TEXT PRIMARY KEY,
+        date TEXT NOT NULL UNIQUE,
+        outfit_id TEXT,
+        outfit_name TEXT NOT NULL,
+        note TEXT,
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (outfit_id) REFERENCES outfits(id) ON DELETE SET NULL
+      );
+      CREATE TABLE IF NOT EXISTS wear_log_garments (
+        wear_id TEXT NOT NULL,
+        garment_id TEXT NOT NULL,
+        PRIMARY KEY (wear_id, garment_id),
+        FOREIGN KEY (wear_id) REFERENCES wear_log(id) ON DELETE CASCADE,
+        FOREIGN KEY (garment_id) REFERENCES garments(id) ON DELETE CASCADE
+      );
+      CREATE INDEX IF NOT EXISTS idx_wearg_garment ON wear_log_garments(garment_id);
+      CREATE INDEX IF NOT EXISTS idx_garments_ingestion ON garments(ingestion_id);
+    `,
+  },
+  {
+    version: 5,
+    name: 'outfit_garment_position',
+    up: `ALTER TABLE outfit_garments ADD COLUMN position INTEGER;`,
+  },
+  {
+    version: 6,
+    name: 'garment_favorite',
+    up: `ALTER TABLE garments ADD COLUMN favorite INTEGER NOT NULL DEFAULT 0;`,
+  },
+  {
+    version: 7,
+    name: 'garment_in_laundry',
+    // Laundry is a reason for being unavailable, so `available` stays the one availability flag.
+    up: `ALTER TABLE garments ADD COLUMN in_laundry INTEGER NOT NULL DEFAULT 0;`,
+  },
+  {
+    version: 8,
+    name: 'outfit_collections',
+    up: `
+      CREATE TABLE IF NOT EXISTS collections (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+        created_at TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS collection_outfits (
+        collection_id TEXT NOT NULL,
+        outfit_id TEXT NOT NULL,
+        PRIMARY KEY (collection_id, outfit_id),
+        FOREIGN KEY (collection_id) REFERENCES collections(id) ON DELETE CASCADE,
+        FOREIGN KEY (outfit_id) REFERENCES outfits(id) ON DELETE CASCADE
+      );
+    `,
+  },
 ];
 
 /** Apply pending migrations. Returns the resulting schema version. */
@@ -136,11 +202,18 @@ export async function migrate(db: SQLiteDB): Promise<number> {
   let current = row?.user_version ?? 0;
   const pending = MIGRATIONS.filter((m) => m.version > current).sort((a, b) => a.version - b.version);
   for (const m of pending) {
+    // The version is bumped in the SAME transaction as the schema change, so a killed app can never
+    // leave one without the other. PRAGMA cannot be parameterized; version is our own integer.
     await db.withTransactionAsync(async () => {
-      await db.execAsync(m.up);
+      try {
+        await db.execAsync(m.up);
+      } catch (e) {
+        // Older builds wrote the version after the commit: a column may already be there. Only the
+        // single-statement ADD COLUMN migrations can hit this, so skipping the statement is safe.
+        if (!String(e).includes('duplicate column name')) throw e;
+      }
+      await db.execAsync(`PRAGMA user_version = ${m.version}`);
     });
-    // PRAGMA cannot be parameterized; version is an integer from our own constant list.
-    await db.execAsync(`PRAGMA user_version = ${m.version}`);
     current = m.version;
   }
   return current;
