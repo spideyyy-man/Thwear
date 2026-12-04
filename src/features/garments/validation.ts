@@ -1,4 +1,4 @@
-/** Pure garment validation. No DB, no RN — unit-tested directly. Name and everything else are optional. */
+/** Pure create-time garment validation. No DB, no RN — unit-tested directly. Edits use validateGarmentEdit (edit.ts). */
 import type { ValidationResult } from '../outfits/validation';
 
 export interface GarmentDraft {
@@ -7,13 +7,10 @@ export interface GarmentDraft {
   hasPhoto: boolean;
 }
 
-/**
- * Minimum to catalogue a garment: photo, colour, category. `requirePhoto` is off on the edit screen,
- * which cannot change the photo, so older photo-less garments stay editable.
- */
-export function validateGarment(draft: GarmentDraft, { requirePhoto = true } = {}): ValidationResult {
+/** Minimum to catalogue a NEW garment: photo, colour, category. Everything else is optional. */
+export function validateGarment(draft: GarmentDraft): ValidationResult {
   const errors: string[] = [];
-  if (requirePhoto && !draft.hasPhoto) errors.push('Add a photo.');
+  if (!draft.hasPhoto) errors.push('Add a photo.');
   if (draft.classId == null) errors.push('Choose a category.');
   if (draft.color.trim().length === 0) errors.push('Choose a colour.');
   return { ok: errors.length === 0, errors };
