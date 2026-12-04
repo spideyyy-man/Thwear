@@ -11,7 +11,7 @@ import { nowIso } from '../../src/services/ids';
 import { ImageService } from '../../src/services/images';
 import type { Garment } from '../../src/features/garments/types';
 import { garmentLabel } from '../../src/features/garments/display';
-import { validateGarment } from '../../src/features/garments/validation';
+import { garmentEditChanges, garmentEditForm, validateGarmentEdit, type GarmentEditForm } from '../../src/features/garments/edit';
 
 export default function GarmentDetailScreen() {
   const t = useTheme();
@@ -28,6 +28,8 @@ export default function GarmentDetailScreen() {
   const [notes, setNotes] = useState('');
   const [available, setAvailable] = useState(true);
   const [saving, setSaving] = useState(false);
+  // The form exactly as loaded; save() diffs against it so untouched (incl. legacy) fields are never rewritten.
+  const [initial, setInitial] = useState<GarmentEditForm | null>(null);
 
   const load = useCallback(() => {
     let active = true;
@@ -38,13 +40,15 @@ export default function GarmentDetailScreen() {
       setG(row);
       setLoaded(true);
       if (row) {
-        setName(row.name);
-        setClassId(row.class_id);
-        setColor(row.color ?? '');
-        setNotes(row.notes ?? '');
-        setAvailable(row.available === 1);
-        setBrand(attrs.brand ?? '');
-        setMaterial(attrs.material ?? '');
+        const form = garmentEditForm(row, attrs);
+        setInitial(form);
+        setName(form.name);
+        setClassId(form.classId);
+        setColor(form.color);
+        setNotes(form.notes);
+        setAvailable(form.available);
+        setBrand(form.brand);
+        setMaterial(form.material);
       }
     })();
     return () => {
@@ -65,21 +69,17 @@ export default function GarmentDetailScreen() {
   }
 
   async function save() {
-    const check = validateGarment({ hasPhoto: g!.image_path != null, classId, color }, { requirePhoto: false });
+    if (!initial) return;
+    const changes = garmentEditChanges(initial, { name, classId, color, notes, available, brand, material });
+    const check = validateGarmentEdit(changes);
     if (!check.ok) {
       Alert.alert('Almost there', check.errors.join('\n'));
       return;
     }
     setSaving(true);
     try {
-      const ts = nowIso();
-      await garments.update(
-        g!.id,
-        { name: name.trim(), class_id: classId, color: color.trim() || null, notes: notes.trim() || null, available: available ? 1 : 0 },
-        ts,
-      );
-      // season is deliberately not passed: setAttributes only touches given keys, so stored seasons survive.
-      await garments.setAttributes(g!.id, { brand: brand.trim(), material: material.trim() }, ts);
+      // Season is never in `changes.attrs`, and attributes are written per key, so stored seasons survive.
+      await garments.updateWithAttributes(g!.id, changes.patch, changes.attrs, nowIso());
       Alert.alert('Saved', 'Garment updated.');
       load();
     } catch (e) {
