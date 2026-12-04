@@ -13,6 +13,7 @@ import { newId, nowIso } from '../../src/services/ids';
 import { validateGarment } from '../../src/features/garments/validation';
 import { useLoad, useUnsavedGuard } from '../../src/components/screen-helpers';
 import { Suggestions } from '../../src/components/Suggestions';
+import { flyToCloset } from '../../src/components/motion';
 
 export default function NewGarmentScreen() {
   const t = useTheme();
@@ -147,6 +148,7 @@ export default function NewGarmentScreen() {
         if (copied) await ImageService.deleteFile(copied);
         throw e;
       }
+      flyToCloset();
       if (addAnother) {
         another();
         return;

@@ -1,4 +1,4 @@
-# Wardrobe OS — V1 Mobile App
+# thwear — V1 Mobile App
 
 A local-first, Android-first personal wardrobe manager. React Native 0.88 + **Expo SDK 58** + TypeScript (strict) + Expo Router + SQLite. Built inside the existing research monorepo at `apps/mobile/`; all research/taxonomy/dataset work under `research/` is untouched.
 
@@ -66,7 +66,7 @@ apps/mobile/
 Integrated camera (`app/ingest/camera.tsx`, live preview → capture → retake/use → multi-shot session) **or** gallery (multi-select) → review grid (remove individually) → confirm → per-photo: hash → dedupe (UNIQUE) → copy original locally → persist record + image metadata. Each photo commits independently, so an interrupted batch keeps everything already imported and re-running skips duplicates. Captured shots are handed to the review grid via `cameraBuffer` (drained on focus). Progress is shown; the UI is never blocked. Imported photos list how many garments came from each; open one to add a garment (the stored original is referenced, not re-copied), and repeat for every garment in the photo. Deleting a garment removes its image file only when the garment owns it — a garment created from an import leaves the shared ingestion original in place.
 
 ## Known limitations (V1)
-- **Android-first — the web target is not supported.** Wardrobe OS uses the native SQLite module (`expo-sqlite`), which does not exist in a plain web runtime. Running `expo start` and pressing `w` will load the app but then show a friendly "SQLite is unavailable in this runtime" screen. Run on an Android device or emulator (press `a` / scan the QR in Expo Go).
+- **Android-first — the web target is not supported.** thwear uses the native SQLite module (`expo-sqlite`), which does not exist in a plain web runtime. Running `expo start` and pressing `w` will load the app but then show a friendly "SQLite is unavailable in this runtime" screen. Run on an Android device or emulator (press `a` / scan the QR in Expo Go).
 - Backups can be password protected; format in `docs/BACKUP_FORMAT.md`.
 - Not yet verified on an Android device; see `docs/TESTING_AND_ACCEPTANCE.md`.
 

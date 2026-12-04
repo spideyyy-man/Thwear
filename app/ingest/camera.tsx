@@ -58,7 +58,7 @@ export default function CameraScreen() {
           <Ionicons name="camera-outline" size={48} color={t.muted} />
           <AppText variant="heading" style={{ textAlign: 'center' }}>Camera access needed</AppText>
           <AppText variant="body" color={t.muted} style={{ textAlign: 'center' }}>
-            Wardrobe OS uses the camera to capture garment photos. Nothing leaves your device.
+            thwear uses the camera to capture garment photos. Nothing leaves your device.
           </AppText>
           {permission.canAskAgain ? (
             <Button title="Grant camera access" onPress={() => void requestPermission()} />
