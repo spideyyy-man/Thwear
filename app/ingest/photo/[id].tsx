@@ -1,26 +1,27 @@
 import React, { useCallback, useState } from 'react';
-import { Alert, View } from 'react-native';
+import { Alert, Pressable, View } from 'react-native';
 import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useDb } from '../../../src/providers/DatabaseProvider';
-import { AppText, Badge, Button, Card, LoadingView, Screen } from '../../../src/components/ui';
+import { AppText, Button, Card, LoadingView, Screen } from '../../../src/components/ui';
 import { radius, spacing, useTheme } from '../../../src/theme';
 import { ImageService } from '../../../src/services/images';
-import { uiLabelForStatus } from '../../../src/detection';
-import type { DetectionStatus } from '../../../src/detection/types';
+import { garmentLabel } from '../../../src/features/garments/display';
+import type { Garment } from '../../../src/features/garments/types';
 import type { IngestionRecord } from '../../../src/features/ingestion/types';
 
 /**
- * Full-screen preview of a single imported photo: the image, when/where it came from, its detection
- * status, and the actions the library supports — classify & add to the closet, re-run detection, or
- * delete. Linked garments make the photo load-bearing, so deletion is refused with a clear message.
+ * Full-screen preview of a single imported photo: the image, when/where it came from, the garments
+ * made from it, and the actions — add a garment or delete. Linked garments make the photo
+ * load-bearing, so deletion is refused with a clear message.
  */
 export default function ImportedPhotoScreen() {
   const t = useTheme();
   const router = useRouter();
   const { id } = useLocalSearchParams<{ id: string }>();
-  const { ingestion, ingestionService } = useDb();
+  const { ingestion, garments } = useDb();
+  const [linked, setLinked] = useState<Garment[]>([]);
   const [rec, setRec] = useState<IngestionRecord | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -29,14 +30,16 @@ export default function ImportedPhotoScreen() {
     let active = true;
     (async () => {
       const row = id ? await ingestion.getById(id) : null;
+      const made = row ? await garments.listByIngestion(row.id) : [];
       if (!active) return;
+      setLinked(made);
       setRec(row);
       setLoaded(true);
     })();
     return () => {
       active = false;
     };
-  }, [id, ingestion]);
+  }, [id, ingestion, garments]);
 
   useFocusEffect(load);
 
@@ -49,21 +52,6 @@ export default function ImportedPhotoScreen() {
         <Button title="Back" variant="secondary" onPress={() => router.back()} />
       </Screen>
     );
-  }
-
-  const status = rec.detection_status as DetectionStatus;
-
-  async function reDetect() {
-    setBusy(true);
-    try {
-      await ingestionService.redetect(rec!.id);
-      load();
-      Alert.alert('Detection re-run', 'Detection isn’t trained yet, so this photo still shows NOT FOUND. You can add it to your closet by hand.');
-    } catch (e) {
-      Alert.alert('Could not re-run detection', e instanceof Error ? e.message : String(e));
-    } finally {
-      setBusy(false);
-    }
   }
 
   function confirmDelete() {
@@ -105,23 +93,24 @@ export default function ImportedPhotoScreen() {
         <Row icon={rec.source === 'camera' ? 'camera-outline' : 'images-outline'} label="Source" value={rec.source === 'camera' ? 'Camera' : 'Gallery'} />
         <Row icon="calendar-outline" label="Imported" value={new Date(rec.created_at).toLocaleString()} />
         {rec.width && rec.height ? <Row icon="resize-outline" label="Dimensions" value={`${rec.width} × ${rec.height}`} /> : null}
-        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
-            <Ionicons name="sparkles-outline" size={16} color={t.muted} />
-            <AppText variant="body" color={t.muted}>Detection</AppText>
-          </View>
-          <Badge label={uiLabelForStatus(status)} tone={status === 'MODEL_UNAVAILABLE' ? 'warn' : 'neutral'} />
-        </View>
       </Card>
 
+      {linked.length > 0 ? (
+        <Card style={{ gap: spacing.md }}>
+          <AppText variant="heading">In your closet from this photo</AppText>
+          {linked.map((g) => (
+            <Pressable key={g.id} accessibilityRole="button" onPress={() => router.push(`/garment/${g.id}`)}>
+              <AppText variant="body" color={t.accent}>{garmentLabel(g)}</AppText>
+            </Pressable>
+          ))}
+        </Card>
+      ) : null}
+
       <Button
-        title="Classify & add to closet"
-        onPress={() => router.push({ pathname: '/garment/new', params: { ingestionId: rec.id, imagePath: rec.original_path } })}
+        title={linked.length > 0 ? 'Add another garment' : 'Add garment from this photo'}
+        onPress={() => router.push({ pathname: '/garment/new', params: { ingestionId: rec.id } })}
       />
-      <View style={{ flexDirection: 'row', gap: spacing.md }}>
-        <Button title="Re-run detection" variant="secondary" onPress={reDetect} loading={busy} style={{ flex: 1 }} />
-        <Button title="Delete" variant="danger" onPress={confirmDelete} disabled={busy} style={{ flex: 1 }} />
-      </View>
+      <Button title="Delete photo" variant="danger" onPress={confirmDelete} loading={busy} />
     </Screen>
   );
 }

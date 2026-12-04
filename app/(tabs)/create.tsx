@@ -1,73 +1,127 @@
 import React, { useCallback, useState } from 'react';
-import { Pressable, View } from 'react-native';
-import { useFocusEffect, useRouter } from 'expo-router';
+import { Alert, FlatList, Pressable, View } from 'react-native';
+import { useRouter } from 'expo-router';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { useDb } from '../../src/providers/DatabaseProvider';
-import { AppText, Badge, Button, Card, EmptyState, Screen, ScreenHeader, Skeleton } from '../../src/components/ui';
+import { AppText, Badge, Button, Card, Chip, EmptyState, ScreenHeader, Skeleton, TextField } from '../../src/components/ui';
+import { OutfitComposition } from '../../src/components/OutfitComposition';
+import { LoadError, confirmDestructive, errorText, useLoad } from '../../src/components/screen-helpers';
 import { spacing, useTheme } from '../../src/theme';
-import type { Outfit } from '../../src/features/outfits/types';
+import { OCCASIONS } from '../../src/features/outfits/validation';
+import { formatDay } from '../../src/features/planner/dates';
+import type { OutfitSort } from '../../src/features/outfits/types';
 
-export default function CreateScreen() {
+const SORTS: { key: OutfitSort; label: string }[] = [
+  { key: 'updated', label: 'Updated' },
+  { key: 'created', label: 'Created' },
+  { key: 'worn', label: 'Recently worn' },
+];
+
+export default function OutfitsScreen() {
   const t = useTheme();
   const router = useRouter();
-  const { outfits } = useDb();
-  const [items, setItems] = useState<Outfit[]>([]);
-  const [loaded, setLoaded] = useState(false);
+  const { outfits, collections } = useDb();
+  const [collectionId, setCollectionId] = useState<string | null>(null);
+  const [search, setSearch] = useState('');
+  const [occasion, setOccasion] = useState<string | null>(null);
+  const [sort, setSort] = useState<OutfitSort>('updated');
 
-  const load = useCallback(() => {
-    let active = true;
-    outfits.list().then((rows) => {
-      if (active) {
-        setItems(rows);
-        setLoaded(true);
-      }
-    });
-    return () => {
-      active = false;
-    };
-  }, [outfits]);
-
-  useFocusEffect(load);
+  const fetcher = useCallback(
+    async () => ({
+      list: await outfits.listSummaries({ search, occasion, collectionId, sort }),
+      groups: await collections.list(),
+    }),
+    [outfits, collections, search, occasion, collectionId, sort],
+  );
+  const { data, error, reload } = useLoad(fetcher);
+  const filtered = search.trim() !== '' || occasion != null || collectionId != null;
+  const group = data?.groups.find((g) => g.id === collectionId);
 
   return (
-    <Screen scroll>
-      <ScreenHeader
-        title="Outfits"
-        action={<Button title="+ New outfit" onPress={() => router.push('/outfit/new')} />}
-      />
-
-      {!loaded ? (
-        <View style={{ gap: spacing.md }}>
-          {Array.from({ length: 3 }).map((_, i) => (
-            <Skeleton key={i} height={92} />
-          ))}
-        </View>
-      ) : items.length === 0 ? (
-        <EmptyState
-          icon="albums-outline"
-          title="No outfits yet"
-          message="Combine garments from your closet into outfits you can revisit. You’ll need at least two garments."
-          action={<Button title="Create your first outfit" onPress={() => router.push('/outfit/new')} />}
-        />
-      ) : (
-        items.map((o) => (
-          <Pressable key={o.id} onPress={() => router.push(`/outfit/${o.id}`)}>
-            <Card>
+    <SafeAreaView style={{ flex: 1, backgroundColor: t.bg }} edges={['top']}>
+      <FlatList
+        data={data?.list ?? []}
+        keyExtractor={(o) => o.id}
+        keyboardShouldPersistTaps="handled"
+        contentContainerStyle={{ padding: spacing.lg, gap: spacing.md, paddingBottom: spacing.xxl }}
+        ListHeaderComponentStyle={{ gap: spacing.md }}
+        ListHeaderComponent={
+          <View style={{ gap: spacing.md }}>
+            <ScreenHeader title="Outfits" action={<Button title="+ New" onPress={() => router.push('/outfit/new')} />} />
+            <TextField value={search} onChangeText={setSearch} placeholder="Search outfits" />
+            {data && data.groups.length > 0 ? (
+              <View style={{ gap: spacing.md }}>
+                <AppText variant="eyebrow" color={t.muted}>Collections</AppText>
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.md }}>
+                  {data.groups.map((g) => (
+                    <Chip key={g.id} label={`${g.name} · ${g.outfit_count}`} selected={collectionId === g.id} onPress={() => setCollectionId(collectionId === g.id ? null : g.id)} />
+                  ))}
+                </View>
+                {group ? (
+                  <Button
+                    title="Delete this collection"
+                    variant="ghost"
+                    onPress={() =>
+                      confirmDestructive('Delete collection', `Delete “${group.name}”? Its outfits are kept.`, 'Delete', () => {
+                        collections.remove(group.id).then(
+                          () => setCollectionId(null),
+                          (e) => Alert.alert('Could not delete', errorText(e)),
+                        );
+                      })
+                    }
+                  />
+                ) : null}
+              </View>
+            ) : null}
+            <AppText variant="eyebrow" color={t.muted}>Occasion and order</AppText>
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.md }}>
+              {OCCASIONS.map((o) => (
+                <Chip key={o} label={o} selected={occasion === o} onPress={() => setOccasion(occasion === o ? null : o)} />
+              ))}
+            </View>
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.md }}>
+              {SORTS.map((s) => (
+                <Chip key={s.key} label={s.label} selected={sort === s.key} onPress={() => setSort(s.key)} />
+              ))}
+            </View>
+          </View>
+        }
+        ListEmptyComponent={
+          error ? (
+            <LoadError message={error} onRetry={reload} />
+          ) : !data ? (
+            <Skeleton height={120} />
+          ) : (
+            <EmptyState
+              icon="albums-outline"
+              title={filtered ? 'Nothing matches' : 'No outfits yet'}
+              message={filtered ? 'No outfits match this search.' : 'Combine two or more garments into an outfit you can plan and wear.'}
+              action={
+                filtered ? (
+                  <Button title="Clear filters" variant="secondary" onPress={() => { setSearch(''); setOccasion(null); setCollectionId(null); }} />
+                ) : (
+                  <Button title="Create your first outfit" onPress={() => router.push('/outfit/new')} />
+                )
+              }
+            />
+          )
+        }
+        renderItem={({ item: o }) => (
+          <Pressable onPress={() => router.push(`/outfit/${o.id}`)} accessibilityRole="button">
+            <Card style={{ gap: spacing.sm }}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm, flexWrap: 'wrap' }}>
                 <AppText variant="heading">{o.name}</AppText>
                 {o.occasion ? <Badge label={o.occasion} tone="neutral" /> : null}
+                {o.garment_count < 2 ? <Badge label="Incomplete" tone="warn" /> : null}
               </View>
-              {o.notes ? (
-                <AppText variant="body" color={t.muted} numberOfLines={2} style={{ marginTop: 2 }}>
-                  {o.notes}
-                </AppText>
-              ) : null}
-              <AppText variant="caption" color={t.muted} style={{ marginTop: spacing.sm }}>
-                Updated {new Date(o.updated_at).toLocaleDateString()}
+              <OutfitComposition garments={o.garments} />
+              <AppText variant="caption" color={t.muted}>
+                {o.garment_count} garment{o.garment_count === 1 ? '' : 's'} · {o.last_worn ? `last worn ${formatDay(o.last_worn)}` : 'not worn yet'}
               </AppText>
             </Card>
           </Pressable>
-        ))
-      )}
-    </Screen>
+        )}
+      />
+    </SafeAreaView>
   );
 }

@@ -139,10 +139,10 @@ export default function CameraScreen() {
       {/* Top bar */}
       <SafeAreaView style={{ position: 'absolute', top: 0, left: 0, right: 0 }} edges={['top']}>
         <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', padding: spacing.lg }}>
-          <Pressable onPress={cancel} hitSlop={10} style={pillStyle}>
+          <Pressable accessibilityRole="button" accessibilityLabel="Close camera" onPress={cancel} hitSlop={10} style={pillStyle}>
             <Ionicons name="close" size={22} color="#fff" />
           </Pressable>
-          <Pressable onPress={() => setFacing((f) => (f === 'back' ? 'front' : 'back'))} hitSlop={10} style={pillStyle}>
+          <Pressable accessibilityRole="button" accessibilityLabel="Switch camera" onPress={() => setFacing((f) => (f === 'back' ? 'front' : 'back'))} hitSlop={10} style={pillStyle}>
             <Ionicons name="camera-reverse-outline" size={22} color="#fff" />
           </Pressable>
         </View>
@@ -163,6 +163,8 @@ export default function CameraScreen() {
           <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
             <View style={{ width: 96 }} />
             <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Take photo"
               onPress={capture}
               disabled={busy}
               hitSlop={12}

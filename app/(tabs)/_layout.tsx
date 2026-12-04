@@ -1,6 +1,7 @@
 import { Tabs } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import type { ColorValue } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../../src/theme';
 
 type IconName = keyof typeof Ionicons.glyphMap;
@@ -14,6 +15,7 @@ function tabIcon(name: IconName) {
 
 export default function TabsLayout() {
   const t = useTheme();
+  const { bottom } = useSafeAreaInsets();
   return (
     <Tabs
       screenOptions={{
@@ -23,12 +25,14 @@ export default function TabsLayout() {
         headerShown: false,
         tabBarActiveTintColor: t.accent,
         tabBarInactiveTintColor: t.muted,
-        tabBarStyle: { backgroundColor: t.bgElevated, borderTopColor: t.border },
+        // Room for icon plus label: the default height clipped the label descenders.
+        tabBarStyle: { backgroundColor: t.bgElevated, borderTopColor: t.border, height: 64 + bottom, paddingTop: 4, paddingBottom: 4 + bottom },
+        tabBarLabelStyle: { fontSize: 11, lineHeight: 15, letterSpacing: 0.4 },
       }}
     >
       <Tabs.Screen name="index" options={{ title: 'Home', tabBarIcon: tabIcon('home-outline') }} />
       <Tabs.Screen name="closet" options={{ title: 'Closet', tabBarIcon: tabIcon('shirt-outline') }} />
-      <Tabs.Screen name="create" options={{ title: 'Create', tabBarIcon: tabIcon('add-circle-outline') }} />
+      <Tabs.Screen name="create" options={{ title: 'Outfits', tabBarIcon: tabIcon('albums-outline') }} />
       <Tabs.Screen name="plan" options={{ title: 'Plan', tabBarIcon: tabIcon('calendar-outline') }} />
       <Tabs.Screen name="profile" options={{ title: 'Profile', tabBarIcon: tabIcon('person-outline') }} />
     </Tabs>

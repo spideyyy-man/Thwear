@@ -1,5 +1,5 @@
 import type { SQLiteDB } from '../../db/port';
-import type { IngestionRecord, NewIngestionRecord } from './types';
+import type { IngestionListItem, IngestionRecord, NewIngestionRecord } from './types';
 
 /** Persistence for ingestion records. Duplicate prevention is enforced by the content_hash UNIQUE index. */
 export class IngestionRepository {
@@ -36,9 +36,11 @@ export class IngestionRepository {
     );
   }
 
-  async list(limit = 200, offset = 0): Promise<IngestionRecord[]> {
-    return this.db.getAllAsync<IngestionRecord>(
-      'SELECT * FROM ingestion_records ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?',
+  /** Newest first, each with the number of garments made from it. A limit of -1 means all. */
+  async list(limit = 200, offset = 0): Promise<IngestionListItem[]> {
+    return this.db.getAllAsync<IngestionListItem>(
+      `SELECT ir.*, (SELECT COUNT(*) FROM garments g WHERE g.ingestion_id = ir.id) AS garment_count
+         FROM ingestion_records ir ORDER BY ir.created_at DESC, ir.id DESC LIMIT ? OFFSET ?`,
       [limit, offset],
     );
   }

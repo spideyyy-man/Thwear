@@ -1,210 +1,282 @@
-import React, { useCallback, useMemo, useState } from 'react';
-import { FlatList, Pressable, ScrollView, View } from 'react-native';
-import { Image } from 'expo-image';
+import React, { useCallback, useState } from 'react';
+import { BackHandler, FlatList, Pressable, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useDb } from '../../src/providers/DatabaseProvider';
 import { AppText, Badge, Button, Chip, EmptyState, ScreenHeader, Skeleton, TextField } from '../../src/components/ui';
+import { GarmentThumb } from '../../src/components/GarmentThumb';
+import { LoadError, confirmDestructive, useAction, useLoad } from '../../src/components/screen-helpers';
 import { radius, spacing, useTheme } from '../../src/theme';
-import { MACRO_CATEGORIES, classById, prettyName } from '../../src/taxonomy/taxonomy';
-import type { Garment, GarmentSort } from '../../src/features/garments/types';
+import { classById, prettyName } from '../../src/taxonomy/taxonomy';
+import type { Garment } from '../../src/features/garments/types';
+import { ClosetFilters, NO_FILTERS, filterCount, type Filters } from '../../src/components/ClosetFilters';
+import { Suggestions } from '../../src/components/Suggestions';
+import { useUndo } from '../../src/components/Undo';
+import { snapshotGarments } from '../../src/features/undo/snapshot';
 import { garmentLabel } from '../../src/features/garments/display';
+import { ImageService } from '../../src/services/images';
+import { nowIso } from '../../src/services/ids';
 
-const SORTS: { key: GarmentSort; label: string }[] = [
-  { key: 'recent', label: 'Recent' },
-  { key: 'name', label: 'A–Z' },
-  { key: 'category', label: 'Category' },
-];
+const SPACER = { id: '__spacer__' };
+type BulkField = 'brand' | 'material' | 'season';
 
 export default function ClosetScreen() {
   const t = useTheme();
   const router = useRouter();
-  const { garments } = useDb();
-  const [items, setItems] = useState<Garment[]>([]);
-  const [loaded, setLoaded] = useState(false);
+  const { db, garments } = useDb();
+  const undo = useUndo();
   const [query, setQuery] = useState('');
-  const [macro, setMacro] = useState<number | null>(null);
-  const [sort, setSort] = useState<GarmentSort>('recent');
-  const [availableOnly, setAvailableOnly] = useState(false);
+  const [filters, setFilters] = useState<Filters>(NO_FILTERS);
+  const [filtering, setFiltering] = useState(false);
+  // null = normal browsing; a Set = selecting.
+  const [selected, setSelected] = useState<Set<string> | null>(null);
+  const [bulkField, setBulkField] = useState<BulkField | null>(null);
+  const [bulkValue, setBulkValue] = useState('');
+  const { busy, run } = useAction();
 
-  const load = useCallback(() => {
-    let active = true;
-    (async () => {
-      // All filters COMBINE in one SQL query (search + category + availability + sort).
-      const rows = await garments.query({ search: query, macroId: macro, availableOnly, sort });
-      if (active) {
-        setItems(rows);
-        setLoaded(true);
-      }
-    })();
-    return () => {
-      active = false;
-    };
-  }, [garments, query, macro, availableOnly, sort]);
+  const fetcher = useCallback(async () => {
+    const [items, options] = await Promise.all([
+      garments.query({ ...filters, search: query, macroId: filters.macro, limit: -1 }),
+      garments.filterOptions(),
+    ]);
+    return { items, options };
+  }, [garments, query, filters]);
+  const { data, error, reload } = useLoad(fetcher);
+  const items = data?.items ?? [];
+  // Only act on garments that are visible, so a changed filter can never delete something unseen.
+  const chosen = selected ? items.filter((g) => selected.has(g.id)).map((g) => g.id) : [];
 
-  useFocusEffect(load);
+  const stopSelecting = useCallback(() => {
+    setSelected(null);
+    setBulkField(null);
+    setBulkValue('');
+  }, []);
 
-  const chips = useMemo(
-    () => [
-      { id: null as number | null, name: 'All' },
-      ...MACRO_CATEGORIES.map((m) => ({ id: m.id as number | null, name: prettyName(m.name) })),
-    ],
-    [],
+  useFocusEffect(
+    useCallback(() => {
+      if (!selected) return;
+      const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+        stopSelecting();
+        return true;
+      });
+      return () => sub.remove();
+    }, [selected, stopSelecting]),
   );
 
-  const filtersActive = query.trim() !== '' || macro != null || availableOnly;
+  function toggle(id: string) {
+    setSelected((prev) => {
+      const next = new Set(prev ?? []);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
 
-  // In a 2-column FlatList a lone final card (odd count) would stretch to full width. Pad odd lists
-  // with one invisible spacer cell so every real card keeps its half-width.
-  const SPACER = '__spacer__';
-  const gridData = useMemo<(Garment | { id: string })[]>(
-    () => (items.length % 2 === 1 ? [...items, { id: SPACER }] : items),
-    [items],
-  );
+  const bulk = (action: () => Promise<unknown>) =>
+    run(async () => {
+      await action();
+      stopSelecting();
+      reload();
+    }, 'Nothing was changed');
+
+  function deleteChosen() {
+    const ids = chosen;
+    confirmDestructive(
+      `Delete ${ids.length} garment${ids.length === 1 ? '' : 's'}?`,
+      'They are also removed from outfits and wear history.',
+      'Delete',
+      () =>
+        void bulk(async () => {
+          const restore = await snapshotGarments(db, ids);
+          const { orphanImagePaths } = await garments.removeMany(ids);
+          undo.offer({
+            message: `Deleted ${ids.length} garment${ids.length === 1 ? '' : 's'}`,
+            undo: restore,
+            commit: async () => {
+              for (const path of orphanImagePaths) await ImageService.deleteFile(path);
+            },
+          });
+        }),
+    );
+  }
+
+  const active = filterCount(filters);
+  const filtersActive = query.trim() !== '' || active > 0;
+  function clearFilters() {
+    setQuery('');
+    setFilters((v) => ({ ...NO_FILTERS, sort: v.sort }));
+  }
+
+  // A lone last card would stretch to full width, so pad odd lists with an invisible cell.
+  const grid: (Garment | typeof SPACER)[] = items.length % 2 === 1 ? [...items, SPACER] : items;
 
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: t.bg }} edges={['top']}>
-      <View style={{ flex: 1 }}>
-        {/* Header + search stay fixed; the filter rails and grid sit directly beneath. */}
-        <View style={{ paddingHorizontal: spacing.lg, paddingTop: spacing.lg, gap: spacing.md }}>
-          <ScreenHeader
-            title="Closet"
-            action={<Button title="+ Add" variant="secondary" onPress={() => router.push('/garment/new')} />}
-          />
-          <TextField value={query} onChangeText={setQuery} placeholder="Search name, colour or type" />
-        </View>
-
-        {/* Category filter rail. */}
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          style={{ flexGrow: 0, flexShrink: 0, marginTop: spacing.md }}
-          contentContainerStyle={{ gap: spacing.sm, paddingHorizontal: spacing.lg, paddingVertical: spacing.xs, alignItems: 'center' }}
-        >
-          {chips.map((c) => (
-            <Chip key={String(c.id)} label={c.name} selected={macro === c.id} onPress={() => setMacro(c.id)} />
-          ))}
-        </ScrollView>
-
-        {/* Sort + availability rail. */}
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          style={{ flexGrow: 0, flexShrink: 0 }}
-          contentContainerStyle={{ gap: spacing.sm, paddingHorizontal: spacing.lg, paddingVertical: spacing.xs, alignItems: 'center' }}
-        >
-          <Ionicons name="swap-vertical-outline" size={16} color={t.muted} />
-          {SORTS.map((s) => (
-            <Chip key={s.key} label={s.label} selected={sort === s.key} onPress={() => setSort(s.key)} />
-          ))}
-          <View style={{ width: 1, height: 20, backgroundColor: t.border, marginHorizontal: spacing.xs }} />
-          <Chip label="Available" selected={availableOnly} onPress={() => setAvailableOnly((v) => !v)} />
-        </ScrollView>
-
-        {!loaded ? (
-          <GridSkeleton />
-        ) : items.length === 0 ? (
-          <View style={{ paddingHorizontal: spacing.lg, paddingTop: spacing.lg }}>
-            <EmptyState
-              icon="shirt-outline"
-              title={filtersActive ? 'Nothing matches' : 'Your closet is empty'}
-              message={
-                filtersActive
-                  ? 'No garments match these filters. Try clearing the search or category.'
-                  : 'Add a garment manually, or import photos from the Home tab.'
-              }
-              action={
-                filtersActive ? (
-                  <Button
-                    title="Clear filters"
-                    variant="secondary"
-                    onPress={() => {
-                      setQuery('');
-                      setMacro(null);
-                      setAvailableOnly(false);
-                    }}
-                  />
-                ) : (
-                  <Button title="Add a garment" onPress={() => router.push('/garment/new')} />
-                )
-              }
-            />
+      <View style={{ paddingHorizontal: spacing.lg, paddingTop: spacing.lg, gap: spacing.md, paddingBottom: spacing.xs }}>
+        <ScreenHeader
+          title={selected ? `${chosen.length} selected` : 'Closet'}
+          action={
+            selected ? (
+              <Button title="Cancel" variant="ghost" onPress={stopSelecting} />
+            ) : (
+              <View style={{ flexDirection: 'row', gap: spacing.sm }}>
+                {items.length > 0 ? <Button title="Select" variant="ghost" onPress={() => setSelected(new Set())} /> : null}
+                <Button title="+ Add" variant="secondary" onPress={() => router.push('/garment/new')} />
+              </View>
+            )
+          }
+        />
+        <View style={{ flexDirection: 'row', gap: spacing.sm }}>
+          <View style={{ flex: 1 }}>
+            <TextField value={query} onChangeText={setQuery} placeholder="Search name, colour, brand or type" />
           </View>
-        ) : (
-          /* Virtualized two-column grid: only on-screen cards are mounted, so the Closet stays
-             smooth no matter how large the wardrobe grows. */
-          <FlatList
-            data={gridData}
-            keyExtractor={(g) => g.id}
-            numColumns={2}
-            columnWrapperStyle={{ gap: spacing.md }}
-            contentContainerStyle={{ padding: spacing.lg, paddingTop: spacing.sm, paddingBottom: spacing.xxl, gap: spacing.md }}
-            showsVerticalScrollIndicator={false}
-            initialNumToRender={8}
-            windowSize={5}
-            removeClippedSubviews
-            ListHeaderComponent={
-              <AppText variant="caption" color={t.muted} style={{ marginBottom: spacing.sm }}>
-                {items.length} garment{items.length === 1 ? '' : 's'}
-                {macro != null ? ` · ${prettyName(MACRO_CATEGORIES.find((m) => m.id === macro)?.name ?? '')}` : ''}
-              </AppText>
-            }
-            renderItem={({ item: g }) => {
-              if (!('name' in g)) return <View style={{ flex: 1 }} />;
-              return (
-                <Pressable
-                  onPress={() => router.push(`/garment/${g.id}`)}
-                  style={({ pressed }) => ({ flex: 1, opacity: pressed ? 0.85 : 1 })}
-                >
-                  <View
-                    style={{
-                      aspectRatio: 1,
-                      borderRadius: radius.lg,
-                      backgroundColor: t.bgElevated,
-                      borderWidth: 1,
-                      borderColor: t.border,
-                      overflow: 'hidden',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                    }}
-                  >
-                    {g.image_path ? (
-                      <Image source={{ uri: g.image_path }} style={{ width: '100%', height: '100%' }} contentFit="cover" />
-                    ) : (
-                      <Ionicons name="shirt-outline" size={30} color={t.muted} />
-                    )}
-                    {g.available ? null : (
-                      <View
-                        style={{
-                          position: 'absolute',
-                          top: spacing.sm,
-                          left: spacing.sm,
-                          backgroundColor: 'rgba(0,0,0,0.55)',
-                          borderRadius: radius.pill,
-                        }}
-                      >
-                        <Badge label="Unavailable" tone="warn" />
-                      </View>
-                    )}
-                  </View>
-                  <AppText variant="label" numberOfLines={1} style={{ marginTop: spacing.sm }}>
-                    {garmentLabel(g)}
-                  </AppText>
-                  <AppText variant="caption" color={t.muted} numberOfLines={1} style={{ marginTop: 2 }}>
-                    {g.class_id ? prettyName(classById(g.class_id)?.name ?? 'unknown') : 'Uncategorised'}
-                  </AppText>
-                </Pressable>
-              );
-            }}
-          />
-        )}
+          <Button title={active ? `Filter (${active})` : 'Filter'} variant="secondary" onPress={() => setFiltering(true)} />
+        </View>
       </View>
+
+      <ClosetFilters
+        visible={filtering}
+        value={filters}
+        colors={data?.options.colors ?? []}
+        brands={data?.options.brands ?? []}
+        onChange={setFilters}
+        onClose={() => setFiltering(false)}
+      />
+
+      {error ? (
+        <View style={{ padding: spacing.lg }}>
+          <LoadError message={error} onRetry={reload} />
+        </View>
+      ) : !data ? (
+        <GridSkeleton />
+      ) : items.length === 0 ? (
+        <View style={{ padding: spacing.lg }}>
+          <EmptyState
+            icon="shirt-outline"
+            title={filtersActive ? 'Nothing matches' : 'Your closet is empty'}
+            message={filtersActive ? 'No garments match these filters.' : 'Add a garment, or import photos of several at once.'}
+            action={
+              filtersActive ? (
+                <Button title="Clear filters" variant="secondary" onPress={clearFilters} />
+              ) : (
+                <View style={{ gap: spacing.sm }}>
+                  <Button title="Add a garment" onPress={() => router.push('/garment/new')} />
+                  <Button title="Import photos" variant="secondary" onPress={() => router.push('/ingest')} />
+                </View>
+              )
+            }
+          />
+        </View>
+      ) : (
+        <FlatList
+          style={{ flex: 1 }}
+          data={grid}
+          extraData={selected}
+          keyExtractor={(g) => g.id}
+          numColumns={2}
+          columnWrapperStyle={{ gap: spacing.md }}
+          contentContainerStyle={{ padding: spacing.lg, paddingTop: spacing.sm, paddingBottom: spacing.xxl, gap: spacing.md }}
+          showsVerticalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
+          initialNumToRender={8}
+          windowSize={5}
+          removeClippedSubviews
+          ListHeaderComponent={
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+              <AppText variant="caption" color={t.muted}>
+                {items.length} garment{items.length === 1 ? '' : 's'}
+              </AppText>
+              {selected ? (
+                <Button title="Select all" variant="ghost" onPress={() => setSelected(new Set(items.map((g) => g.id)))} />
+              ) : filtersActive ? (
+                <Button title="Clear filters" variant="ghost" onPress={clearFilters} />
+              ) : null}
+            </View>
+          }
+          renderItem={({ item }) => {
+            if (!('name' in item)) return <View style={{ flex: 1 }} />;
+            const g = item;
+            const on = !!selected?.has(g.id);
+            const category = g.class_id ? prettyName(classById(g.class_id)?.name ?? 'unknown') : 'Uncategorised';
+            return (
+              <Pressable
+                onPress={() => (selected ? toggle(g.id) : router.push(`/garment/${g.id}`))}
+                onLongPress={() => toggle(g.id)}
+                accessibilityRole="button"
+                accessibilityLabel={`${garmentLabel(g)}, ${category}${g.favorite ? ', favourite' : ''}${g.in_laundry ? ', in laundry' : g.available ? '' : ', unavailable'}`}
+                accessibilityState={selected ? { selected: on } : undefined}
+                style={({ pressed }) => ({ flex: 1, opacity: pressed ? 0.85 : 1 })}
+              >
+                <View>
+                  <GarmentThumb uri={g.image_path} style={{ borderRadius: radius.lg, borderWidth: on ? 3 : 1, borderColor: on ? t.accent : t.border }} />
+                  {g.available ? null : (
+                    <View style={{ position: 'absolute', top: spacing.sm, left: spacing.sm, backgroundColor: 'rgba(0,0,0,0.65)', borderRadius: radius.pill }}>
+                      <Badge label={g.in_laundry ? 'In laundry' : 'Unavailable'} tone="warn" />
+                    </View>
+                  )}
+                  {g.favorite && !on ? (
+                    <View style={{ position: 'absolute', bottom: spacing.sm, right: spacing.sm, backgroundColor: t.bgElevated, borderRadius: radius.pill, padding: 5 }}>
+                      <Ionicons name="heart" size={14} color={t.accent} />
+                    </View>
+                  ) : null}
+                  {on ? (
+                    <View style={{ position: 'absolute', top: spacing.sm, right: spacing.sm, backgroundColor: t.accent, borderRadius: radius.pill, padding: 3 }}>
+                      <Ionicons name="checkmark" size={16} color={t.onAccent} />
+                    </View>
+                  ) : null}
+                </View>
+                <AppText variant="label" numberOfLines={1} style={{ marginTop: spacing.sm }}>
+                  {garmentLabel(g)}
+                </AppText>
+                <AppText variant="caption" color={t.muted} numberOfLines={1} style={{ marginTop: 2 }}>
+                  {category}
+                </AppText>
+              </Pressable>
+            );
+          }}
+        />
+      )}
+
+      {selected && chosen.length > 0 ? (
+        <View style={{ padding: spacing.md, gap: spacing.sm, borderTopWidth: 1, borderTopColor: t.border, backgroundColor: t.bgElevated }}>
+          {bulkField ? (
+            <>
+              <TextField value={bulkValue} onChangeText={setBulkValue} placeholder={`Set ${bulkField} for ${chosen.length}`} autoFocus />
+              {bulkField !== 'season' ? (
+                <Suggestions value={bulkValue} options={(bulkField === 'brand' ? data?.options.brands : data?.options.materials) ?? []} onPick={setBulkValue} />
+              ) : null}
+              <View style={{ flexDirection: 'row', gap: spacing.sm }}>
+                <Button
+                  title="Apply"
+                  disabled={!bulkValue.trim() || busy}
+                  onPress={() => void bulk(() => garments.setAttributesMany(chosen, { [bulkField]: bulkValue }, nowIso()))}
+                  style={{ flex: 1 }}
+                />
+                <Button title="Back" variant="secondary" onPress={() => setBulkField(null)} style={{ flex: 1 }} />
+              </View>
+            </>
+          ) : (
+            <>
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.md, paddingVertical: spacing.xs }}>
+                {(['brand', 'material', 'season'] as const).map((f) => (
+                  <Chip key={f} label={`Set ${f}`} onPress={() => { setBulkValue(''); setBulkField(f); }} />
+                ))}
+                <Chip label="To laundry" onPress={() => void bulk(() => garments.setLaundryMany(chosen, nowIso()))} />
+              </View>
+              <View style={{ flexDirection: 'row', gap: spacing.sm }}>
+                <Button title="Available" variant="secondary" disabled={busy} onPress={() => void bulk(() => garments.setAvailableMany(chosen, true, nowIso()))} style={{ flex: 1 }} />
+                <Button title="Unavailable" variant="secondary" disabled={busy} onPress={() => void bulk(() => garments.setAvailableMany(chosen, false, nowIso()))} style={{ flex: 1 }} />
+                <Button title="Delete" variant="danger" disabled={busy} onPress={deleteChosen} style={{ flex: 1 }} />
+              </View>
+            </>
+          )}
+        </View>
+      ) : null}
     </SafeAreaView>
   );
 }
 
-/** Two-column placeholder grid shown during the first load, matching the real card dimensions. */
 function GridSkeleton() {
   return (
     <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.md, padding: spacing.lg, paddingTop: spacing.sm }}>

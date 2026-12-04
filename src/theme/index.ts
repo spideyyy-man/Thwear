@@ -1,25 +1,14 @@
-import { useColorScheme } from 'react-native';
+import { Appearance, Platform, useColorScheme } from 'react-native';
 
-/** Premium, restrained design tokens. One system for light + dark. */
-const palette = {
-  ink: '#0E0E12',
-  ink2: '#16161D',
-  card: '#1C1C25',
-  cardLight: '#FFFFFF',
-  surfaceLight: '#F4F4F7',
-  line: '#2A2A35',
-  lineLight: '#E6E6EC',
-  textDark: '#F6F6F8',
-  textLight: '#14141A',
-  mutedDark: '#9A9AA8',
-  mutedLight: '#6B6B78',
-  accent: '#6C8CFF',
-  accentPressed: '#5577F5',
-  success: '#4CC38A',
-  warn: '#E8A13A',
-  danger: '#E5484D',
-};
+export const APPEARANCES = ['system', 'light', 'dark'] as const;
+export type AppearanceChoice = (typeof APPEARANCES)[number];
 
+/** Override the system light/dark setting; 'system' hands control back. */
+export function applyAppearance(choice: string | null): void {
+  Appearance.setColorScheme?.(choice === 'light' || choice === 'dark' ? choice : 'unspecified');
+}
+
+/** Editorial tokens: warm paper and ink, serif headlines, square edges. */
 export interface Theme {
   dark: boolean;
   bg: string;
@@ -38,34 +27,34 @@ export interface Theme {
 
 const darkTheme: Theme = {
   dark: true,
-  bg: palette.ink,
-  bgElevated: palette.ink2,
-  card: palette.card,
-  border: palette.line,
-  text: palette.textDark,
-  muted: palette.mutedDark,
-  accent: palette.accent,
-  accentPressed: palette.accentPressed,
-  success: palette.success,
-  warn: palette.warn,
-  danger: palette.danger,
-  onAccent: '#0B0B10',
+  bg: '#12100E',
+  bgElevated: '#1B1815',
+  card: '#1B1815',
+  border: '#36302A',
+  text: '#F4EFE7',
+  muted: '#AFA699',
+  accent: '#E3C9A8',
+  accentPressed: '#CDB08C',
+  success: '#7CC79A',
+  warn: '#E4AE55',
+  danger: '#F2766F',
+  onAccent: '#17120C',
 };
 
 const lightTheme: Theme = {
   dark: false,
-  bg: palette.surfaceLight,
-  bgElevated: '#FFFFFF',
-  card: palette.cardLight,
-  border: palette.lineLight,
-  text: palette.textLight,
-  muted: palette.mutedLight,
-  accent: palette.accentPressed,
-  accentPressed: '#3E5FE0',
-  success: '#1F9D63',
-  warn: '#B5791F',
-  danger: '#C4393D',
-  onAccent: '#FFFFFF',
+  bg: '#F6F3EE',
+  bgElevated: '#FFFDF9',
+  card: '#FFFDF9',
+  border: '#E3DCD0',
+  text: '#1C1916',
+  muted: '#655D53',
+  accent: '#7A3B2E',
+  accentPressed: '#5F2D23',
+  success: '#2E6B47',
+  warn: '#855711',
+  danger: '#A8322C',
+  onAccent: '#FFFDF9',
 };
 
 export function useTheme(): Theme {
@@ -83,17 +72,20 @@ export const spacing = {
 } as const;
 
 export const radius = {
-  sm: 8,
-  md: 12,
-  lg: 18,
+  sm: 2,
+  md: 4,
+  lg: 8,
   pill: 999,
 } as const;
 
+const serif = Platform.select({ ios: 'Georgia', default: 'serif' });
+
 export const type = {
-  display: { fontSize: 30, fontWeight: '700' as const, letterSpacing: -0.5 },
-  title: { fontSize: 22, fontWeight: '700' as const, letterSpacing: -0.3 },
-  heading: { fontSize: 17, fontWeight: '600' as const },
+  display: { fontFamily: serif, fontSize: 32, fontWeight: '400' as const, letterSpacing: -0.5 },
+  title: { fontFamily: serif, fontSize: 25, fontWeight: '400' as const, letterSpacing: -0.2 },
+  heading: { fontFamily: serif, fontSize: 18, fontWeight: '400' as const },
   body: { fontSize: 15, fontWeight: '400' as const },
   label: { fontSize: 13, fontWeight: '600' as const },
   caption: { fontSize: 12, fontWeight: '500' as const },
-} as const;
+  eyebrow: { fontSize: 11, fontWeight: '700' as const, letterSpacing: 1.4, textTransform: 'uppercase' as const },
+};

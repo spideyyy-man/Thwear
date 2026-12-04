@@ -1,263 +1,222 @@
-import React, { useCallback, useMemo, useState } from 'react';
-import { Alert, Pressable, View } from 'react-native';
-import { Image } from 'expo-image';
-import { Ionicons } from '@expo/vector-icons';
-import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
+import React, { useCallback, useState } from 'react';
+import { Alert, View } from 'react-native';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useDb } from '../../src/providers/DatabaseProvider';
-import {
-  AppText,
-  Badge,
-  Button,
-  Card,
-  Chip,
-  EmptyState,
-  LoadingView,
-  Screen,
-  SectionHeader,
-  TextField,
-} from '../../src/components/ui';
+import { AppText, Badge, Button, Card, Chip, EmptyState, LoadingView, Screen, SectionHeader, TextField } from '../../src/components/ui';
+import { GarmentPicker } from '../../src/components/GarmentPicker';
 import { OutfitComposition } from '../../src/components/OutfitComposition';
-import { radius, spacing, useTheme } from '../../src/theme';
-import { nowIso } from '../../src/services/ids';
-import { OCCASIONS } from '../../src/features/outfits/validation';
-import { classById, prettyName } from '../../src/taxonomy/taxonomy';
-import type { Garment } from '../../src/features/garments/types';
-import type { OutfitWithGarments } from '../../src/features/outfits/types';
-import { garmentLabel } from '../../src/features/garments/display';
+import { OutfitItems } from '../../src/components/OutfitItems';
+import { LoadError, confirmDestructive, useAction, useLoad, useUnsavedGuard } from '../../src/components/screen-helpers';
+import { spacing, useTheme } from '../../src/theme';
+import { newId, nowIso } from '../../src/services/ids';
+import { OCCASIONS, OUTFIT_NAME_MAX } from '../../src/features/outfits/validation';
+import { useUndo } from '../../src/components/Undo';
+import { snapshotOutfit } from '../../src/features/undo/snapshot';
+import { formatDay, toDateKey } from '../../src/features/planner/dates';
 
 export default function OutfitDetailScreen() {
   const t = useTheme();
   const router = useRouter();
   const { id } = useLocalSearchParams<{ id: string }>();
-  const { outfits, garments } = useDb();
-  const [outfit, setOutfit] = useState<OutfitWithGarments | null>(null);
-  const [allGarments, setAllGarments] = useState<Garment[]>([]);
-  const [loaded, setLoaded] = useState(false);
-
-  // Inline editing of name/notes/occasion.
-  const [editing, setEditing] = useState(false);
-  const [name, setName] = useState('');
-  const [notes, setNotes] = useState('');
-  const [occasion, setOccasion] = useState('');
-
-  // Collapsible "add garments" picker.
+  const { db, outfits, garments, planner, collections } = useDb();
+  const undo = useUndo();
+  const [newCollection, setNewCollection] = useState('');
+  const [form, setForm] = useState<{ name: string; notes: string; occasion: string } | null>(null);
   const [picking, setPicking] = useState(false);
+  const { busy, run } = useAction();
 
-  const load = useCallback(() => {
-    let active = true;
-    (async () => {
-      const [row, all] = await Promise.all([
-        id ? outfits.getWithGarments(id) : Promise.resolve(null),
-        garments.list(),
-      ]);
-      if (active) {
-        setOutfit(row);
-        setAllGarments(all);
-        setLoaded(true);
-      }
-    })();
-    return () => {
-      active = false;
-    };
-  }, [id, outfits, garments]);
+  const fetcher = useCallback(async () => {
+    const [outfit, all, history, groups, memberOf] = await Promise.all([
+      outfits.getWithGarments(id), garments.list(-1), planner.history(-1), collections.list(), collections.idsForOutfit(id),
+    ]);
+    const todayWear = history.find((w) => w.date === toDateKey(new Date()));
+    return { outfit, all, groups, memberOf, todayWear, lastWorn: history.find((w) => w.outfit_id === id)?.date ?? null };
+  }, [id, outfits, garments, planner, collections]);
+  const { data, error, reload } = useLoad(fetcher);
+  const stored = data?.outfit;
+  const allowLeave = useUnsavedGuard(
+    !!form && !!stored && (form.name !== stored.name || form.notes !== (stored.notes ?? '') || form.occasion !== (stored.occasion ?? '')),
+  );
 
-  useFocusEffect(load);
-
-  // Garments in the closet that aren't already part of this outfit.
-  const candidates = useMemo(() => {
-    if (!outfit) return [];
-    const inOutfit = new Set(outfit.garments.map((g) => g.id));
-    return allGarments.filter((g) => !inOutfit.has(g.id));
-  }, [allGarments, outfit]);
-
-  if (!loaded) return <LoadingView />;
+  if (error) return <Screen><LoadError message={error} onRetry={reload} /></Screen>;
+  if (!data) return <LoadingView />;
+  const { outfit, all, lastWorn, todayWear } = data;
   if (!outfit) {
     return (
       <Screen>
-        <AppText variant="heading">Outfit not found</AppText>
-        <Button title="Back" variant="secondary" onPress={() => router.back()} />
+        <EmptyState icon="albums-outline" title="Outfit not found" message="It may have been deleted." action={<Button title="Back" onPress={() => router.back()} />} />
       </Screen>
     );
   }
+  const ids = outfit.garments.map((g) => g.id);
+  const today = toDateKey(new Date());
 
-  function startEditing() {
-    setName(outfit!.name);
-    setNotes(outfit!.notes ?? '');
-    setOccasion(outfit!.occasion ?? '');
-    setEditing(true);
-  }
+  /** Every change is applied then re-read, so the screen always shows what is stored. */
+  const change = (action: () => Promise<unknown>) =>
+    run(async () => {
+      await action();
+      reload();
+    }, 'Could not save the change');
 
-  async function saveDetails() {
-    const trimmed = name.trim();
-    if (!trimmed) {
-      Alert.alert('Name required', 'Give the outfit a name.');
+  function remove(gid: string) {
+    if (ids.length <= 2) {
+      Alert.alert('Keep at least two', 'Add another garment first, or delete the whole outfit.');
       return;
     }
-    await outfits.updateMeta(outfit!.id, trimmed, notes.trim() || null, occasion.trim() || null, nowIso());
-    setEditing(false);
-    load();
+    confirmDestructive('Remove garment', 'Remove this garment from the outfit?', 'Remove', () =>
+      void change(() => outfits.removeGarment(id, gid, nowIso())),
+    );
   }
 
-  async function addGarment(gid: string) {
-    await outfits.addGarment(outfit!.id, gid, nowIso());
-    load();
+  function toggle(gid: string) {
+    if (ids.includes(gid)) remove(gid);
+    else void change(() => outfits.addGarment(id, gid, nowIso()));
   }
 
-  function removeGarment(gid: string) {
-    Alert.alert('Remove garment', 'Remove this garment from the outfit?', [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Remove',
-        style: 'destructive',
-        onPress: async () => {
-          await outfits.removeGarment(outfit!.id, gid, nowIso());
-          load();
-        },
-      },
-    ]);
+  function wornToday() {
+    const record = () =>
+      void change(async () => {
+        await planner.markWorn(today, id, todayWear?.note ?? null, nowIso());
+        Alert.alert('Recorded', 'Marked as worn today.');
+      });
+    if (todayWear && todayWear.outfit_id !== id) {
+      confirmDestructive('Replace today’s record?', `Today is recorded as “${todayWear.outfit_name}”.`, 'Replace', record);
+    } else record();
   }
 
-  function deleteOutfit() {
-    Alert.alert('Delete outfit', `Delete “${outfit!.name}”?`, [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Delete',
-        style: 'destructive',
-        onPress: async () => {
-          await outfits.remove(outfit!.id);
-          router.back();
-        },
-      },
-    ]);
+  function saveDetails() {
+    if (!form) return;
+    const name = form.name.trim();
+    if (!name || name.length > OUTFIT_NAME_MAX) {
+      Alert.alert('Check the name', `Give the outfit a name of up to ${OUTFIT_NAME_MAX} characters.`);
+      return;
+    }
+    void change(async () => {
+      await outfits.updateMeta(id, name, form.notes.trim() || null, form.occasion || null, nowIso());
+      setForm(null);
+    });
   }
 
   return (
     <Screen scroll>
-      {editing ? (
+      {form ? (
         <Card style={{ gap: spacing.sm }}>
           <AppText variant="label" color={t.muted}>Name</AppText>
-          <TextField value={name} onChangeText={setName} placeholder="Outfit name" autoFocus />
-          <AppText variant="label" color={t.muted} style={{ marginTop: spacing.xs }}>Occasion</AppText>
-          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm }}>
+          <TextField label="Outfit name" value={form.name} onChangeText={(name) => setForm({ ...form, name })} placeholder="Outfit name" autoFocus />
+          <AppText variant="label" color={t.muted}>Occasion</AppText>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.md }}>
             {OCCASIONS.map((o) => (
-              <Chip key={o} label={o} selected={occasion === o} onPress={() => setOccasion((prev) => (prev === o ? '' : o))} />
+              <Chip key={o} label={o} selected={form.occasion === o} onPress={() => setForm({ ...form, occasion: form.occasion === o ? '' : o })} />
             ))}
           </View>
-          <AppText variant="label" color={t.muted} style={{ marginTop: spacing.xs }}>Notes</AppText>
-          <TextField value={notes} onChangeText={setNotes} placeholder="Optional" multiline />
-          <View style={{ flexDirection: 'row', gap: spacing.md, marginTop: spacing.xs }}>
-            <Button title="Save" onPress={saveDetails} style={{ flex: 1 }} />
-            <Button title="Cancel" variant="secondary" onPress={() => setEditing(false)} style={{ flex: 1 }} />
+          <AppText variant="label" color={t.muted}>Notes</AppText>
+          <TextField label="Notes" value={form.notes} onChangeText={(notes) => setForm({ ...form, notes })} placeholder="Optional" multiline />
+          <View style={{ flexDirection: 'row', gap: spacing.md }}>
+            <Button title="Save" onPress={saveDetails} loading={busy} style={{ flex: 1 }} />
+            <Button title="Cancel" variant="secondary" onPress={() => setForm(null)} style={{ flex: 1 }} />
           </View>
         </Card>
       ) : (
-        <>
-          <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: spacing.md }}>
-            <View style={{ flex: 1, gap: spacing.xs }}>
-              <AppText variant="title">{outfit.name}</AppText>
-              {outfit.occasion ? <Badge label={outfit.occasion} tone="neutral" /> : null}
-              {outfit.notes ? <AppText variant="body" color={t.muted}>{outfit.notes}</AppText> : null}
-            </View>
-            <Button title="Edit" variant="secondary" onPress={startEditing} />
+        <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: spacing.md }}>
+          <View style={{ flex: 1, gap: spacing.xs }}>
+            <AppText variant="title">{outfit.name}</AppText>
+            {outfit.occasion ? <Badge label={outfit.occasion} tone="neutral" /> : null}
+            {outfit.notes ? <AppText variant="body" color={t.muted}>{outfit.notes}</AppText> : null}
+            <AppText variant="caption" color={t.muted}>{lastWorn ? `Last worn ${formatDay(lastWorn)}` : 'Not worn yet'}</AppText>
           </View>
-          {outfit.garments.length > 0 ? (
-            <Card>
-              <OutfitComposition garments={outfit.garments} />
-            </Card>
-          ) : null}
-        </>
+          <Button title="Edit" variant="secondary" onPress={() => setForm({ name: outfit.name, notes: outfit.notes ?? '', occasion: outfit.occasion ?? '' })} />
+        </View>
       )}
+
+      {outfit.garments.length > 0 ? (
+        <Card>
+          <OutfitComposition garments={outfit.garments} />
+        </Card>
+      ) : null}
+
+      <View style={{ flexDirection: 'row', gap: spacing.sm }}>
+        <Button
+          title="Plan today"
+          variant="secondary"
+          disabled={busy}
+          onPress={() => void change(async () => {
+            await planner.setPlan(today, id, nowIso());
+            Alert.alert('Planned', 'This outfit is planned for today.');
+          })}
+          style={{ flex: 1 }}
+        />
+        <Button
+          title="Worn today"
+          variant="secondary"
+          disabled={busy}
+          onPress={wornToday}
+          style={{ flex: 1 }}
+        />
+      </View>
 
       <SectionHeader
         title={`${outfit.garments.length} garment${outfit.garments.length === 1 ? '' : 's'}`}
-        action={
-          candidates.length > 0 ? (
-            <Button
-              title={picking ? 'Done' : '+ Add'}
-              variant={picking ? 'secondary' : 'primary'}
-              onPress={() => setPicking((p) => !p)}
-            />
-          ) : undefined
+        action={<Button title="+ Add" variant="secondary" onPress={() => setPicking(true)} />}
+      />
+      {outfit.garments.length < 2 ? (
+        <AppText variant="caption" color={t.warn}>This outfit has fewer than two garments. Add more to complete it.</AppText>
+      ) : null}
+      <OutfitItems
+        garments={outfit.garments}
+        onReorder={(next) => void change(() => outfits.reorder(id, next, nowIso()))}
+        onRemove={remove}
+        onOpen={(gid) => router.push(`/garment/${gid}`)}
+      />
+      <GarmentPicker visible={picking} garments={all} selected={ids} onToggle={toggle} onClose={() => setPicking(false)} />
+
+      <View style={{ gap: spacing.md }}>
+        <AppText variant="eyebrow" color={t.muted}>Collections</AppText>
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.md }}>
+          {data.groups.map((g) => {
+            const member = data.memberOf.includes(g.id);
+            return <Chip key={g.id} label={g.name} selected={member} onPress={() => void change(() => collections.setMember(g.id, id, !member))} />;
+          })}
+        </View>
+        <TextField label="New collection name" value={newCollection} onChangeText={setNewCollection} placeholder="New collection, e.g. Travel" />
+        {newCollection.trim() ? (
+          <Button
+            title="Create and add"
+            variant="secondary"
+            disabled={busy}
+            onPress={() => void change(async () => {
+              await collections.setMember(await collections.create(newId(), newCollection, nowIso()), id, true);
+              setNewCollection('');
+            })}
+          />
+        ) : null}
+      </View>
+
+      <Button
+        title="Duplicate outfit"
+        variant="secondary"
+        disabled={busy}
+        onPress={() => void run(async () => {
+          const copy = newId();
+          await outfits.duplicate(id, copy, nowIso());
+          router.replace(`/outfit/${copy}`);
+        }, 'Could not duplicate')}
+      />
+      <Button
+        title="Delete outfit"
+        variant="danger"
+        disabled={busy}
+        onPress={() =>
+          confirmDestructive('Delete outfit', `Delete “${outfit.name}”? Plans for it are removed; wear history is kept.`, 'Delete', () =>
+            void run(async () => {
+              const restore = await snapshotOutfit(db, id);
+              await outfits.remove(id);
+              undo.offer({ message: `Deleted ${outfit.name}`, undo: restore });
+              allowLeave();
+              router.back();
+            }, 'Could not delete'),
+          )
         }
       />
-
-      {picking ? (
-        candidates.length === 0 ? (
-          <AppText variant="body" color={t.muted}>Every garment is already in this outfit.</AppText>
-        ) : (
-          <Card style={{ gap: spacing.sm }}>
-            <AppText variant="label" color={t.muted}>Tap a garment to add it</AppText>
-            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.md }}>
-              {candidates.map((g) => (
-                <Pressable key={g.id} onPress={() => addGarment(g.id)} style={{ width: '31%' }}>
-                  <View
-                    style={{
-                      aspectRatio: 1,
-                      borderRadius: radius.md,
-                      overflow: 'hidden',
-                      borderWidth: 1,
-                      borderColor: t.border,
-                      backgroundColor: t.bgElevated,
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                    }}
-                  >
-                    {g.image_path ? (
-                      <Image source={{ uri: g.image_path }} style={{ width: '100%', height: '100%' }} contentFit="cover" />
-                    ) : (
-                      <Ionicons name="shirt-outline" size={24} color={t.muted} />
-                    )}
-                    <View
-                      style={{
-                        position: 'absolute',
-                        top: 4,
-                        right: 4,
-                        backgroundColor: t.accent,
-                        borderRadius: radius.pill,
-                        padding: 2,
-                      }}
-                    >
-                      <Ionicons name="add" size={14} color={t.onAccent} />
-                    </View>
-                  </View>
-                  <AppText variant="caption" numberOfLines={1} style={{ marginTop: 4 }}>{garmentLabel(g)}</AppText>
-                </Pressable>
-              ))}
-            </View>
-          </Card>
-        )
-      ) : null}
-
-      {outfit.garments.length === 0 ? (
-        <EmptyState
-          icon="shirt-outline"
-          title="No garments yet"
-          message={
-            candidates.length > 0
-              ? 'Add garments from your closet to build this outfit.'
-              : 'Add garments to your closet first, then add them here.'
-          }
-        />
-      ) : (
-        outfit.garments.map((g) => (
-          <Card key={g.id} style={{ flexDirection: 'row', gap: spacing.md, alignItems: 'center' }}>
-            <View style={{ width: 52, height: 52, borderRadius: 10, overflow: 'hidden', backgroundColor: t.bgElevated }}>
-              {g.image_path ? (
-                <Image source={{ uri: g.image_path }} style={{ width: '100%', height: '100%' }} contentFit="cover" />
-              ) : null}
-            </View>
-            <Pressable style={{ flex: 1 }} onPress={() => router.push(`/garment/${g.id}`)}>
-              <AppText variant="body">{garmentLabel(g)}</AppText>
-              <AppText variant="caption" color={t.muted}>
-                {g.class_id ? prettyName(classById(g.class_id)?.name ?? 'unknown') : 'Uncategorised'}
-              </AppText>
-            </Pressable>
-            <Button title="Remove" variant="ghost" onPress={() => removeGarment(g.id)} />
-          </Card>
-        ))
-      )}
-
-      <Button title="Delete outfit" variant="danger" onPress={deleteOutfit} />
     </Screen>
   );
 }

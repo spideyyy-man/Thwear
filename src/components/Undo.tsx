@@ -1,0 +1,88 @@
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { Alert, Pressable, Text, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { radius, spacing, type, useTheme } from '../theme';
+import { dataChanged, errorText } from './screen-helpers';
+
+export const UNDO_MS = 8000;
+
+interface Offer {
+  message: string;
+  undo: () => Promise<void>;
+  /** Runs when the chance to undo is over: the place to delete photo files. */
+  commit?: () => Promise<unknown>;
+}
+
+const Ctx = createContext<{ offer: (o: Offer) => void; flush: () => void } | null>(null);
+
+/**
+ * One "Undo" bar for the whole app. Only the newest delete can be undone.
+ * shortcut: if the app is closed before the bar goes, deleted photo files stay on disk unused.
+ */
+export function UndoProvider({ children }: { children: React.ReactNode }) {
+  const t = useTheme();
+  const { bottom } = useSafeAreaInsets();
+  const [shown, setShown] = useState<Offer | null>(null);
+  const pending = useRef<Offer | null>(null);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  /** Make the pending delete final. */
+  const flush = useCallback(() => {
+    if (timer.current) clearTimeout(timer.current);
+    const current = pending.current;
+    pending.current = null;
+    setShown(null);
+    current?.commit?.().catch((e) => console.warn('Could not remove deleted files', e));
+  }, []);
+
+  const offer = useCallback(
+    (next: Offer) => {
+      flush();
+      pending.current = next;
+      setShown(next);
+      timer.current = setTimeout(flush, UNDO_MS);
+    },
+    [flush],
+  );
+
+  useEffect(() => () => void (timer.current && clearTimeout(timer.current)), []);
+
+  function undo() {
+    const current = pending.current;
+    if (!current) return;
+    if (timer.current) clearTimeout(timer.current);
+    pending.current = null;
+    setShown(null);
+    current.undo().then(dataChanged, (e) => Alert.alert('Could not undo', errorText(e)));
+  }
+
+  const value = useMemo(() => ({ offer, flush }), [offer, flush]);
+  return (
+    <Ctx.Provider value={value}>
+      <View style={{ flex: 1 }}>
+        {children}
+        {shown ? (
+          <View
+            accessibilityLiveRegion="polite"
+            style={{
+              position: 'absolute', left: spacing.lg, right: spacing.lg, bottom: bottom + 80,
+              flexDirection: 'row', alignItems: 'center', gap: spacing.md,
+              backgroundColor: t.text, borderRadius: radius.md, paddingLeft: spacing.lg,
+            }}
+          >
+            <Text style={[type.body, { color: t.bg, flex: 1 }]} numberOfLines={2}>{shown.message}</Text>
+            <Pressable onPress={undo} accessibilityRole="button" style={{ paddingHorizontal: spacing.lg, paddingVertical: spacing.lg }}>
+              <Text style={[type.eyebrow, { color: t.bg, fontSize: 12 }]}>Undo</Text>
+            </Pressable>
+          </View>
+        ) : null}
+      </View>
+    </Ctx.Provider>
+  );
+}
+
+export function useUndo() {
+  const value = useContext(Ctx);
+  if (!value) throw new Error('useUndo must be used within UndoProvider');
+  return value;
+}

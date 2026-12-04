@@ -6,6 +6,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useDb } from '../../src/providers/DatabaseProvider';
+import { useUnsavedGuard } from '../../src/components/screen-helpers';
 import { AppText, Button, Card } from '../../src/components/ui';
 import { radius, spacing, useTheme } from '../../src/theme';
 import type { ImportItem, ImportSummary } from '../../src/features/ingestion/service';
@@ -31,6 +32,8 @@ export default function IngestScreen() {
   // photos remain in `picked` after an import, so these are the photos the user can retry.
   const [errors, setErrors] = useState<Record<string, string>>({});
   const hasFailures = Object.keys(errors).length > 0;
+  // Chosen but not yet imported photos would be lost by leaving.
+  useUnsavedGuard(picked.length > 0);
 
   // Drain any photos captured in the full-screen camera screen when we return here.
   useFocusEffect(
@@ -59,7 +62,7 @@ export default function IngestScreen() {
       allowsMultipleSelection: true,
       selectionLimit: 0,
       quality: 0.8,
-      mediaTypes: ImagePicker.MediaTypeOptions.Images,
+      mediaTypes: ['images'],
     });
     appendAssets(res, 'gallery');
   }
@@ -149,8 +152,8 @@ export default function IngestScreen() {
     <SafeAreaView style={{ flex: 1, backgroundColor: t.bg }} edges={['bottom']}>
       <ScrollView contentContainerStyle={{ padding: spacing.lg, gap: spacing.lg, paddingBottom: spacing.xxl }}>
         <AppText variant="body" color={t.muted}>
-          Capture or select multiple photos, review them, then import. Detection isn’t trained yet — every imported
-          photo is saved and marked <AppText variant="label" color={t.warn}>NOT FOUND</AppText>.
+          Capture or select multiple photos, review them, then import. Next, open each photo to add its garments to
+          your closet.
         </AppText>
 
         <View style={{ flexDirection: 'row', gap: spacing.md }}>
@@ -177,9 +180,9 @@ export default function IngestScreen() {
                 <ResultRow icon="alert-circle-outline" color={t.danger} label="Failed" value={summary.failed} />
               ) : null}
             </View>
-            <AppText variant="caption" color={t.warn}>All imported photos show NOT FOUND until detection is available.</AppText>
+            <AppText variant="caption" color={t.muted}>Open a photo to add its garments to your closet.</AppText>
             <View style={{ flexDirection: 'row', gap: spacing.md, marginTop: spacing.xs }}>
-              <Button title="View history" onPress={() => router.replace('/ingest/history')} style={{ flex: 1 }} />
+              <Button title="Add garments" onPress={() => router.replace('/ingest/history')} style={{ flex: 1 }} />
               <Button title="Done" variant="secondary" onPress={() => router.back()} style={{ flex: 1 }} />
             </View>
           </Card>
@@ -237,7 +240,9 @@ export default function IngestScreen() {
                       {!busy ? (
                         <Pressable
                           onPress={() => removeAt(p.uri)}
-                          hitSlop={8}
+                          accessibilityRole="button"
+                          accessibilityLabel="Remove photo"
+                          hitSlop={14}
                           style={{
                             position: 'absolute',
                             top: 4,

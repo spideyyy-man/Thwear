@@ -5,7 +5,6 @@ import {
   Animated,
   type DimensionValue,
   KeyboardAvoidingView,
-  Platform,
   Pressable,
   ScrollView,
   StyleProp,
@@ -41,7 +40,7 @@ export function Screen({
       {scroll ? (
         // Keyboard-aware: inputs stay visible and the save button remains reachable when the keyboard
         // opens (keyboardShouldPersistTaps lets a tap hit a button while the keyboard is up).
-        <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+        <KeyboardAvoidingView style={{ flex: 1 }} behavior="padding">
           <ScrollView
             keyboardShouldPersistTaps="handled"
             keyboardDismissMode="on-drag"
@@ -106,8 +105,10 @@ export function Button({
   disabled = false,
   loading = false,
   style,
+  accessibilityLabel,
 }: {
   title: string;
+  accessibilityLabel?: string;
   onPress?: () => void;
   variant?: 'primary' | 'secondary' | 'danger' | 'ghost';
   disabled?: boolean;
@@ -141,9 +142,10 @@ export function Button({
         style,
       ]}
       accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel}
       accessibilityState={{ disabled: disabled || loading }}
     >
-      {loading ? <ActivityIndicator color={fg} /> : <Text style={[typ.heading, { color: fg }]}>{title}</Text>}
+      {loading ? <ActivityIndicator color={fg} /> : <Text style={[typ.eyebrow, { color: fg, fontSize: 12, textAlign: 'center' }]}>{title}</Text>}
     </Pressable>
   );
 }
@@ -221,8 +223,10 @@ export function Chip({
       onPress={onPress}
       accessibilityRole="button"
       accessibilityState={{ selected }}
+      hitSlop={7}
       style={({ pressed }) => ({
-        height: 34,
+        minHeight: 34,
+        paddingVertical: 6,
         paddingHorizontal: spacing.lg,
         borderRadius: radius.pill,
         borderWidth: 1,
@@ -296,17 +300,25 @@ export function TextField({
   placeholder,
   autoFocus,
   multiline,
+  label,
+  secure,
 }: {
+  secure?: boolean;
   value: string;
   onChangeText: (v: string) => void;
   placeholder?: string;
   autoFocus?: boolean;
   multiline?: boolean;
+  /** Screen-reader name; defaults to the placeholder. */
+  label?: string;
 }) {
   const t = useTheme();
   return (
     <TextInput
       value={value}
+      secureTextEntry={secure}
+      autoCapitalize={secure ? 'none' : undefined}
+      accessibilityLabel={label ?? placeholder}
       onChangeText={onChangeText}
       placeholder={placeholder}
       placeholderTextColor={t.muted}

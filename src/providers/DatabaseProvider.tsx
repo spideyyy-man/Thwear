@@ -9,9 +9,12 @@ import { ImageService } from '../services/images';
 import { hashFile } from '../services/hash';
 import { GarmentRepository } from '../features/garments/repository';
 import { OutfitRepository } from '../features/outfits/repository';
+import { PlannerRepository } from '../features/planner/repository';
+import { CollectionRepository } from '../features/collections/repository';
+import { rebaseImagePaths, unusedRestoreDirs } from '../features/backup/paths';
 import { PreferencesRepository } from '../features/preferences/repository';
 import { AppText, Button, LoadingView } from '../components/ui';
-import { spacing, useTheme } from '../theme';
+import { applyAppearance, spacing, useTheme } from '../theme';
 
 interface Db {
   db: SQLiteDB;
@@ -20,6 +23,8 @@ interface Db {
   garments: GarmentRepository;
   outfits: OutfitRepository;
   prefs: PreferencesRepository;
+  planner: PlannerRepository;
+  collections: CollectionRepository;
 }
 
 const Ctx = createContext<Db | null>(null);
@@ -35,6 +40,16 @@ export function DatabaseProvider({ children }: { children: React.ReactNode }) {
     (async () => {
       try {
         const db = await initDatabase();
+        await rebaseImagePaths(db, ImageService.root);
+        applyAppearance(await new PreferencesRepository(db).get('appearance'));
+        // Housekeeping only: a failure here must not stop the wardrobe opening.
+        try {
+          for (const dir of await unusedRestoreDirs(db, ImageService.root, await ImageService.list())) {
+            await ImageService.deleteFile(dir);
+          }
+        } catch (e) {
+          console.warn('Could not clean up old restore folders', e);
+        }
         if (!active) return;
         setValue({
           db,
@@ -43,6 +58,8 @@ export function DatabaseProvider({ children }: { children: React.ReactNode }) {
           garments: new GarmentRepository(db),
           outfits: new OutfitRepository(db),
           prefs: new PreferencesRepository(db),
+          planner: new PlannerRepository(db),
+          collections: new CollectionRepository(db),
         });
       } catch (e) {
         if (active) setError(e instanceof Error ? e.message : String(e));

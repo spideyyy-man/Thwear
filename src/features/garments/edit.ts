@@ -15,13 +15,15 @@ export interface GarmentEditForm {
   color: string;
   notes: string;
   available: boolean;
+  laundry: boolean;
   brand: string;
   material: string;
+  season: string;
 }
 
 export interface GarmentEditChanges {
   patch: GarmentUpdate;
-  /** Only brand/material — season is never written by the edit screen, so stored seasons survive. */
+  /** Only the attributes that changed, so untouched ones survive. */
   attrs: GarmentAttributes;
 }
 
@@ -32,8 +34,10 @@ export function garmentEditForm(g: Garment, attrs: GarmentAttributes): GarmentEd
     color: g.color ?? '',
     notes: g.notes ?? '',
     available: g.available === 1,
+    laundry: g.in_laundry === 1,
     brand: attrs.brand ?? '',
     material: attrs.material ?? '',
+    season: attrs.season ?? '',
   };
 }
 
@@ -46,8 +50,10 @@ export function garmentEditChanges(initial: GarmentEditForm, edited: GarmentEdit
   if (edited.color !== initial.color) patch.color = edited.color.trim() || null;
   if (edited.notes !== initial.notes) patch.notes = edited.notes.trim() || null;
   if (edited.available !== initial.available) patch.available = edited.available ? 1 : 0;
+  if (edited.laundry !== initial.laundry) patch.in_laundry = edited.laundry ? 1 : 0;
   if (edited.brand !== initial.brand) attrs.brand = edited.brand.trim();
   if (edited.material !== initial.material) attrs.material = edited.material.trim();
+  if (edited.season !== initial.season) attrs.season = edited.season.trim();
   return { patch, attrs };
 }
 

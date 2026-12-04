@@ -1,5 +1,6 @@
 import type * as SQLite from 'expo-sqlite';
 import type { SQLiteDB, SqlParam, SQLiteRunResult } from './port';
+import { serialQueue } from './serialize';
 
 // NOTE: expo-sqlite is imported *lazily* (dynamic import below), never statically.
 // A static top-level import evaluates the native module at bundle-load time, so on a
@@ -9,6 +10,7 @@ import type { SQLiteDB, SqlParam, SQLiteRunResult } from './port';
 
 /** Device adapter: a thin pass-through over expo-sqlite's async API (which already matches the port). */
 class ExpoSQLiteAdapter implements SQLiteDB {
+  private readonly queue = serialQueue();
   constructor(private readonly db: SQLite.SQLiteDatabase) {}
   execAsync(sql: string): Promise<void> {
     return this.db.execAsync(sql);
@@ -25,7 +27,7 @@ class ExpoSQLiteAdapter implements SQLiteDB {
     return row ?? null;
   }
   withTransactionAsync(fn: () => Promise<void>): Promise<void> {
-    return this.db.withTransactionAsync(fn);
+    return this.queue(() => this.db.withTransactionAsync(fn));
   }
 }
 

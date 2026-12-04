@@ -1,18 +1,19 @@
 import React, { useMemo, useState } from 'react';
 import { Modal, Pressable, ScrollView, View } from 'react-native';
-import { AppText, Button, TextField } from './ui';
+import { AppText, Button, TextField, useReducedMotion } from './ui';
 import { radius, spacing, useTheme } from '../theme';
 import { ALL_CLASSES, MACRO_CATEGORIES, classById, prettyName } from '../taxonomy/taxonomy';
 
-/** Select a canonical garment class (from the 66 + special outcomes). Grouped by macro, searchable. */
+/** Select a canonical garment class. Grouped by macro, searchable by its displayed name. */
 export function ClassPicker({ value, onChange }: { value: number | null; onChange: (id: number | null) => void }) {
   const t = useTheme();
   const [open, setOpen] = useState(false);
+  const reducedMotion = useReducedMotion();
   const [q, setQ] = useState('');
 
   const filtered = useMemo(() => {
     const query = q.trim().toLowerCase();
-    return ALL_CLASSES.filter((c) => !query || c.name.toLowerCase().includes(query));
+    return ALL_CLASSES.filter((c) => !query || prettyName(c.name).toLowerCase().includes(query));
   }, [q]);
 
   const current = value != null ? classById(value) : undefined;
@@ -21,6 +22,8 @@ export function ClassPicker({ value, onChange }: { value: number | null; onChang
     <>
       <Pressable
         onPress={() => setOpen(true)}
+        accessibilityRole="button"
+        accessibilityLabel={`Category: ${current ? prettyName(current.name) : 'not selected'}`}
         style={{
           backgroundColor: t.bgElevated,
           borderWidth: 1,
@@ -36,7 +39,7 @@ export function ClassPicker({ value, onChange }: { value: number | null; onChang
         </AppText>
       </Pressable>
 
-      <Modal visible={open} animationType="slide" onRequestClose={() => setOpen(false)}>
+      <Modal visible={open} animationType={reducedMotion ? 'none' : 'slide'} onRequestClose={() => setOpen(false)}>
         <View style={{ flex: 1, backgroundColor: t.bg, padding: spacing.lg, gap: spacing.md }}>
           <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
             <AppText variant="title">Category</AppText>
@@ -56,6 +59,8 @@ export function ClassPicker({ value, onChange }: { value: number | null; onChang
                     {classes.map((c) => (
                       <Pressable
                         key={c.id}
+                        accessibilityRole="button"
+                        accessibilityState={{ selected: value === c.id }}
                         onPress={() => {
                           onChange(c.id);
                           setOpen(false);

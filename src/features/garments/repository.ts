@@ -74,6 +74,14 @@ export class GarmentRepository {
     return this.db.getFirstAsync<Garment>('SELECT * FROM garments WHERE id = ?', [id]);
   }
 
+  /** Garments created from one imported photo, oldest first. */
+  async listByIngestion(ingestionId: string): Promise<Garment[]> {
+    return this.db.getAllAsync<Garment>(
+      'SELECT * FROM garments WHERE ingestion_id = ? ORDER BY created_at, id',
+      [ingestionId],
+    );
+  }
+
   async list(limit = 500, offset = 0): Promise<Garment[]> {
     return this.db.getAllAsync<Garment>(
       'SELECT * FROM garments ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?',
@@ -96,7 +104,7 @@ export class GarmentRepository {
     return this.db.getAllAsync<Garment>(
       `SELECT g.* FROM garments g
          LEFT JOIN garment_classes c ON c.id = g.class_id
-        WHERE g.name LIKE ? OR g.color LIKE ? OR c.name LIKE ?
+        WHERE g.name LIKE ? OR g.color LIKE ? OR REPLACE(c.name, '_', ' ') LIKE ?
         ORDER BY g.created_at DESC`,
       [like, like, like],
     );
@@ -113,14 +121,27 @@ export class GarmentRepository {
     const search = q.search?.trim();
     if (search) {
       const like = `%${search}%`;
-      where.push('(g.name LIKE ? OR g.color LIKE ? OR c.name LIKE ?)');
-      params.push(like, like, like);
+      where.push(
+        "(g.name LIKE ? OR g.color LIKE ? OR REPLACE(c.name, '_', ' ') LIKE ? OR EXISTS " +
+          "(SELECT 1 FROM garment_attributes a WHERE a.garment_id = g.id AND a.key = 'brand' AND a.value LIKE ?))",
+      );
+      params.push(like, like, like, like);
     }
     if (q.macroId != null) {
       where.push('c.macro_category_id = ?');
       params.push(q.macroId);
     }
     if (q.availableOnly) where.push('g.available = 1');
+    if (q.favoritesOnly) where.push('g.favorite = 1');
+    if (q.laundryOnly) where.push('g.in_laundry = 1');
+    if (q.color) {
+      where.push('LOWER(TRIM(g.color)) = LOWER(?)');
+      params.push(q.color);
+    }
+    if (q.brand) {
+      where.push("EXISTS (SELECT 1 FROM garment_attributes a WHERE a.garment_id = g.id AND a.key = 'brand' AND LOWER(a.value) = LOWER(?))");
+      params.push(q.brand);
+    }
     const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
     const order =
       q.sort === 'name'
@@ -152,6 +173,7 @@ export class GarmentRepository {
     if (patch.notes !== undefined) add('notes', patch.notes);
     if (patch.image_path !== undefined) add('image_path', patch.image_path);
     if (patch.available !== undefined) add('available', patch.available);
+    if (patch.in_laundry !== undefined) add('in_laundry', patch.in_laundry);
     if (sets.length === 0) return;
     add('updated_at', updatedAt);
     params.push(id);
@@ -172,11 +194,24 @@ export class GarmentRepository {
   }
 
   async setAvailable(id: string, available: boolean, updatedAt: string): Promise<void> {
-    await this.db.runAsync('UPDATE garments SET available = ?, updated_at = ? WHERE id = ?', [
+    await this.db.runAsync('UPDATE garments SET available = ?, in_laundry = 0, updated_at = ? WHERE id = ?', [
       available ? 1 : 0,
       updatedAt,
       id,
     ]);
+  }
+
+  async setFavorite(id: string, favorite: boolean, updatedAt: string): Promise<void> {
+    await this.db.runAsync('UPDATE garments SET favorite = ?, updated_at = ? WHERE id = ?', [favorite ? 1 : 0, updatedAt, id]);
+  }
+
+  /** In the wash: unavailable until marked available again. All or nothing. */
+  async setLaundryMany(ids: string[], updatedAt: string): Promise<void> {
+    await this.db.withTransactionAsync(async () => {
+      for (const id of ids) {
+        await this.db.runAsync('UPDATE garments SET in_laundry = 1, available = 0, updated_at = ? WHERE id = ?', [updatedAt, id]);
+      }
+    });
   }
 
   async remove(id: string): Promise<void> {
@@ -184,18 +219,89 @@ export class GarmentRepository {
   }
 
   /**
-   * Delete a garment and report the local image file that is now orphaned, so the caller can remove
-   * it from disk (the repository stays free of any filesystem dependency, keeping it unit-testable).
-   *
-   * Ownership rule: a manually-added garment owns its copied image and the file should be deleted
-   * with it. A garment created from an import (`ingestion_id` set) only *references* the ingestion
-   * record's original — that file is still owned by the ingestion record, so it is NOT returned.
+   * A garment owns its photo when it was added by hand, or its photo was replaced (which records
+   * `bytes`). Otherwise it only references an imported original, which must survive.
+   */
+  private ownedPath(row: Garment | null): string | null {
+    return row && (row.ingestion_id == null || row.bytes != null) ? row.image_path : null;
+  }
+
+  /** The path, when no garment or imported photo points at it any more — safe to delete from disk. */
+  private async unreferenced(path: string | null): Promise<string | null> {
+    if (!path) return null;
+    const row = await this.db.getFirstAsync<{ n: number }>(
+      `SELECT (SELECT COUNT(*) FROM garments WHERE image_path = ?)
+            + (SELECT COUNT(*) FROM ingestion_records WHERE original_path = ?) AS n`,
+      [path, path],
+    );
+    return row?.n ? null : path;
+  }
+
+  /**
+   * Delete a garment and report the image file that is now orphaned, so the caller can remove it from
+   * disk (the repository stays filesystem-free). An imported original is never reported.
    */
   async removeWithImage(id: string): Promise<{ orphanImagePath: string | null }> {
     const row = await this.getById(id);
-    await this.db.runAsync('DELETE FROM garments WHERE id = ?', [id]);
-    const orphanImagePath = row && row.ingestion_id == null ? row.image_path : null;
-    return { orphanImagePath };
+    await this.remove(id);
+    return { orphanImagePath: await this.unreferenced(this.ownedPath(row)) };
+  }
+
+  /** Point a garment at a new photo file; returns the old file if nothing else uses it. */
+  async replaceImage(id: string, path: string, bytes: number | null, updatedAt: string): Promise<{ orphanImagePath: string | null }> {
+    const row = await this.getById(id);
+    if (!row) throw new Error('Garment not found.');
+    await this.db.runAsync('UPDATE garments SET image_path = ?, bytes = ?, updated_at = ? WHERE id = ?', [path, bytes, updatedAt, id]);
+    return { orphanImagePath: await this.unreferenced(this.ownedPath(row)) };
+  }
+
+  /** Bulk availability change, all or nothing. */
+  async setAvailableMany(ids: string[], available: boolean, updatedAt: string): Promise<void> {
+    await this.db.withTransactionAsync(async () => {
+      for (const id of ids) await this.setAvailable(id, available, updatedAt);
+    });
+  }
+
+  /** Bulk brand / material / season. Blank values are ignored so a bulk edit can never wipe data. */
+  async setAttributesMany(ids: string[], attrs: GarmentAttributes, updatedAt: string): Promise<void> {
+    const filled = Object.fromEntries(Object.entries(attrs).filter(([, v]) => v?.trim())) as GarmentAttributes;
+    if (Object.keys(filled).length === 0) return;
+    await this.db.withTransactionAsync(async () => {
+      for (const id of ids) {
+        await this.writeAttributes(id, filled);
+        await this.db.runAsync('UPDATE garments SET updated_at = ? WHERE id = ?', [updatedAt, id]);
+      }
+    });
+  }
+
+  /** Bulk delete, all or nothing; returns the image files that are now orphaned. */
+  async removeMany(ids: string[]): Promise<{ orphanImagePaths: string[] }> {
+    const paths = new Set<string>();
+    await this.db.withTransactionAsync(async () => {
+      for (const id of ids) {
+        const row = await this.getById(id);
+        const owned = this.ownedPath(row);
+        if (owned) paths.add(owned);
+        await this.remove(id);
+      }
+    });
+    const orphanImagePaths: string[] = [];
+    for (const p of paths) if (await this.unreferenced(p)) orphanImagePaths.push(p);
+    return { orphanImagePaths };
+  }
+
+  /** Distinct colours, brands and materials in use, for filters and suggestions. */
+  async filterOptions(): Promise<{ colors: string[]; brands: string[]; materials: string[] }> {
+    const colors = await this.db.getAllAsync<{ v: string }>(
+      "SELECT MIN(TRIM(color)) AS v FROM garments WHERE TRIM(COALESCE(color, '')) <> '' GROUP BY LOWER(TRIM(color)) ORDER BY v",
+    );
+    const brands = await this.db.getAllAsync<{ v: string }>(
+      "SELECT MIN(value) AS v FROM garment_attributes WHERE key = 'brand' AND value <> '' GROUP BY LOWER(value) ORDER BY v",
+    );
+    const materials = await this.db.getAllAsync<{ v: string }>(
+      "SELECT MIN(value) AS v FROM garment_attributes WHERE key = 'material' AND value <> '' GROUP BY LOWER(value) ORDER BY v",
+    );
+    return { colors: colors.map((r) => r.v), brands: brands.map((r) => r.v), materials: materials.map((r) => r.v) };
   }
 
   async count(): Promise<number> {
@@ -212,7 +318,8 @@ export class GarmentRepository {
    */
   async totalOwnedImageBytes(): Promise<number> {
     const row = await this.db.getFirstAsync<{ n: number }>(
-      'SELECT COALESCE(SUM(bytes), 0) AS n FROM garments WHERE ingestion_id IS NULL',
+      `SELECT COALESCE(SUM(bytes), 0) AS n FROM garments
+        WHERE ingestion_id IS NULL OR image_path NOT IN (SELECT original_path FROM ingestion_records)`,
     );
     return row?.n ?? 0;
   }

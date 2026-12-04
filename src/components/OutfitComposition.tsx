@@ -1,71 +1,39 @@
 import React from 'react';
 import { View } from 'react-native';
-import { Image } from 'expo-image';
-import { Ionicons } from '@expo/vector-icons';
 import { AppText } from './ui';
-import { radius, spacing, useTheme } from '../theme';
+import { GarmentThumb } from './GarmentThumb';
+import { spacing, useTheme } from '../theme';
+import { arrangeLook } from '../features/outfits/look';
+import { classById } from '../taxonomy/taxonomy';
 
 interface Thumbed {
   id: string;
   image_path: string | null;
+  class_id: number | null;
 }
 
-/**
- * Visual composition of an outfit: a row of garment thumbnails (with a "+N" overflow tile), used both
- * as the live preview in the builder and the header of the outfit detail. Pure presentation — it takes
- * already-loaded garments and never queries.
- */
-export function OutfitComposition({
-  garments,
-  size = 72,
-  max = 5,
-}: {
-  garments: Thumbed[];
-  size?: number;
-  max?: number;
-}) {
+/** An outfit laid out as a look: clothes large, shoes and accessories in a column beside them. */
+export function OutfitComposition({ garments }: { garments: Thumbed[] }) {
   const t = useTheme();
   if (garments.length === 0) return null;
-  const shown = garments.slice(0, max);
-  const overflow = garments.length - shown.length;
+  const { main, side, more } = arrangeLook(garments, (g) => classById(g.class_id ?? -1)?.macro_category_id ?? null);
+  const tile = (g: Thumbed, width: '100%' | '49%', ratio: number) => (
+    <GarmentThumb key={g.id} uri={g.image_path} style={{ width, aspectRatio: ratio, borderWidth: 1, borderColor: t.border }} />
+  );
   return (
-    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm }}>
-      {shown.map((g) => (
-        <View
-          key={g.id}
-          style={{
-            width: size,
-            height: size,
-            borderRadius: radius.md,
-            overflow: 'hidden',
-            backgroundColor: t.bgElevated,
-            borderWidth: 1,
-            borderColor: t.border,
-            alignItems: 'center',
-            justifyContent: 'center',
-          }}
-        >
-          {g.image_path ? (
-            <Image source={{ uri: g.image_path }} style={{ width: '100%', height: '100%' }} contentFit="cover" />
-          ) : (
-            <Ionicons name="shirt-outline" size={size * 0.34} color={t.muted} />
-          )}
-        </View>
-      ))}
-      {overflow > 0 ? (
-        <View
-          style={{
-            width: size,
-            height: size,
-            borderRadius: radius.md,
-            backgroundColor: t.bgElevated,
-            borderWidth: 1,
-            borderColor: t.border,
-            alignItems: 'center',
-            justifyContent: 'center',
-          }}
-        >
-          <AppText variant="heading" color={t.muted}>+{overflow}</AppText>
+    <View style={{ flexDirection: 'row', gap: spacing.sm, alignItems: 'flex-start' }}>
+      <View style={{ flex: 3, flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', rowGap: spacing.sm }}>
+        {/* One piece fills the area; two stand tall side by side; three or four make a grid. */}
+        {main.map((g, i) =>
+          tile(g, main.length === 1 || (main.length === 3 && i === 0) ? '100%' : '49%', main.length === 1 ? 1 : main.length === 2 ? 3 / 4 : main.length === 3 && i === 0 ? 16 / 9 : 1),
+        )}
+      </View>
+      {side.length > 0 || more > 0 ? (
+        <View style={{ flex: 1, gap: spacing.sm }}>
+          {side.map((g) => tile(g, '100%', 1))}
+          {more > 0 ? (
+            <AppText variant="label" color={t.muted} style={{ textAlign: 'center' }}>+{more} more</AppText>
+          ) : null}
         </View>
       ) : null}
     </View>
