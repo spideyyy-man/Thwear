@@ -1,6 +1,6 @@
-import React, { useCallback, useState } from 'react';
-import { Alert, FlatList, Pressable, View } from 'react-native';
-import { useRouter } from 'expo-router';
+import React, { useCallback, useRef, useState } from 'react';
+import { Alert, FlatList, View } from 'react-native';
+import { useRouter, useScrollToTop } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useDb } from '../../src/providers/DatabaseProvider';
 import { AppText, Badge, Button, Card, Chip, EmptyState, ScreenHeader, Skeleton, TextField } from '../../src/components/ui';
@@ -9,6 +9,7 @@ import { LoadError, confirmDestructive, errorText, useLoad } from '../../src/com
 import { spacing, useTheme } from '../../src/theme';
 import { OCCASIONS } from '../../src/features/outfits/validation';
 import { formatDay } from '../../src/features/planner/dates';
+import { FadeIn, PressableScale, useEntrance } from '../../src/components/motion';
 import type { OutfitSort } from '../../src/features/outfits/types';
 
 const SORTS: { key: OutfitSort; label: string }[] = [
@@ -34,15 +35,23 @@ export default function OutfitsScreen() {
     [outfits, collections, search, occasion, collectionId, sort],
   );
   const { data, error, reload } = useLoad(fetcher);
+  const entrance = useEntrance(data != null);
+  const list = useRef<FlatList>(null);
+  useScrollToTop(list);
   const filtered = search.trim() !== '' || occasion != null || collectionId != null;
   const group = data?.groups.find((g) => g.id === collectionId);
 
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: t.bg }} edges={['top']}>
       <FlatList
+        ref={list}
         data={data?.list ?? []}
         keyExtractor={(o) => o.id}
         keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
+        showsVerticalScrollIndicator={false}
+        initialNumToRender={6}
+        windowSize={7}
         contentContainerStyle={{ padding: spacing.lg, gap: spacing.md, paddingBottom: spacing.xxl }}
         ListHeaderComponentStyle={{ gap: spacing.md }}
         ListHeaderComponent={
@@ -106,20 +115,22 @@ export default function OutfitsScreen() {
             />
           )
         }
-        renderItem={({ item: o }) => (
-          <Pressable onPress={() => router.push(`/outfit/${o.id}`)} accessibilityRole="button">
-            <Card style={{ gap: spacing.sm }}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm, flexWrap: 'wrap' }}>
-                <AppText variant="heading">{o.name}</AppText>
-                {o.occasion ? <Badge label={o.occasion} tone="neutral" /> : null}
-                {o.garment_count < 2 ? <Badge label="Incomplete" tone="warn" /> : null}
-              </View>
-              <OutfitComposition garments={o.garments} />
-              <AppText variant="caption" color={t.muted}>
-                {o.garment_count} garment{o.garment_count === 1 ? '' : 's'} · {o.last_worn ? `last worn ${formatDay(o.last_worn)}` : 'not worn yet'}
-              </AppText>
-            </Card>
-          </Pressable>
+        renderItem={({ item: o, index }) => (
+          <FadeIn index={index} entrance={entrance}>
+            <PressableScale onPress={() => router.push(`/outfit/${o.id}`)} accessibilityRole="button">
+              <Card style={{ gap: spacing.sm }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm, flexWrap: 'wrap' }}>
+                  <AppText variant="heading">{o.name}</AppText>
+                  {o.occasion ? <Badge label={o.occasion} tone="neutral" /> : null}
+                  {o.garment_count < 2 ? <Badge label="Incomplete" tone="warn" /> : null}
+                </View>
+                <OutfitComposition garments={o.garments} />
+                <AppText variant="caption" color={t.muted}>
+                  {o.garment_count} garment{o.garment_count === 1 ? '' : 's'} · {o.last_worn ? `last worn ${formatDay(o.last_worn)}` : 'not worn yet'}
+                </AppText>
+              </Card>
+            </PressableScale>
+          </FadeIn>
         )}
       />
     </SafeAreaView>

@@ -1,11 +1,12 @@
 import React, { useCallback, useState } from 'react';
-import { FlatList, Pressable, View } from 'react-native';
+import { FlatList, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useDb } from '../../src/providers/DatabaseProvider';
 import { AppText, Badge, Card, EmptyState, Screen } from '../../src/components/ui';
 import { GarmentThumb } from '../../src/components/GarmentThumb';
 import { spacing, useTheme } from '../../src/theme';
+import { PressableScale } from '../../src/components/motion';
 import type { IngestionListItem } from '../../src/features/ingestion/types';
 
 export default function HistoryScreen() {
@@ -60,9 +61,8 @@ export default function HistoryScreen() {
           </AppText>
         }
         renderItem={({ item: r }) => (
-          <Pressable
+          <PressableScale
             onPress={() => router.push({ pathname: '/ingest/photo/[id]', params: { id: r.id } })}
-            style={({ pressed }) => ({ opacity: pressed ? 0.85 : 1 })}
           >
             <Card style={{ flexDirection: 'row', gap: spacing.md, alignItems: 'center' }}>
               <GarmentThumb uri={r.original_path} style={{ width: 56 }} iconSize={20} />
@@ -82,7 +82,7 @@ export default function HistoryScreen() {
                 <Ionicons name="chevron-forward" size={16} color={t.muted} />
               </View>
             </Card>
-          </Pressable>
+          </PressableScale>
         )}
       />
     </Screen>

@@ -110,7 +110,7 @@ export interface Inspected {
 
 async function readJson(r: ByteReader, entries: Map<string, ZipEntry>, name: string): Promise<unknown> {
   const e = entries.get(name);
-  if (!e) throw new Error(`Not a Wardrobe OS backup: ${name} is missing.`);
+  if (!e) throw new Error(`Not a thwear backup: ${name} is missing.`);
   const text = new TextDecoder().decode(await readZipEntry(r, e));
   try {
     return JSON.parse(text);
@@ -123,12 +123,12 @@ async function readJson(r: ByteReader, entries: Map<string, ZipEntry>, name: str
 export async function inspectBackup(r: ByteReader): Promise<Inspected> {
   const entries = await readZipEntries(r);
   const manifest = (await readJson(r, entries, 'manifest.json')) as Manifest;
-  if (manifest?.app !== 'wardrobe-os' || !Array.isArray(manifest.assets)) throw new Error('Not a Wardrobe OS backup.');
+  if (manifest?.app !== 'wardrobe-os' || !Array.isArray(manifest.assets)) throw new Error('Not a thwear backup.');
   if (manifest.format !== BACKUP_FORMAT) {
     throw new Error(`Backup format ${manifest.format} is not supported by this version (expects ${BACKUP_FORMAT}).`);
   }
   if (!(manifest.schemaVersion <= SCHEMA)) {
-    throw new Error('This backup was made by a newer version of Wardrobe OS. Update the app, then restore.');
+    throw new Error('This backup was made by a newer version of thwear. Update the app, then restore.');
   }
   const data = (await readJson(r, entries, 'data.json')) as Data;
   const listed = new Set(manifest.assets.map((a) => a.name));

@@ -1,7 +1,7 @@
-import React, { useCallback, useState } from 'react';
-import { BackHandler, FlatList, Pressable, View } from 'react-native';
+import React, { useCallback, useRef, useState } from 'react';
+import { BackHandler, FlatList, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { useFocusEffect, useRouter } from 'expo-router';
+import { useFocusEffect, useRouter, useScrollToTop } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useDb } from '../../src/providers/DatabaseProvider';
 import { AppText, Badge, Button, Chip, EmptyState, ScreenHeader, Skeleton, TextField } from '../../src/components/ui';
@@ -17,6 +17,7 @@ import { snapshotGarments } from '../../src/features/undo/snapshot';
 import { garmentLabel } from '../../src/features/garments/display';
 import { ImageService } from '../../src/services/images';
 import { nowIso } from '../../src/services/ids';
+import { FadeIn, PressableScale, useEntrance } from '../../src/components/motion';
 
 const SPACER = { id: '__spacer__' };
 type BulkField = 'brand' | 'material' | 'season';
@@ -43,6 +44,9 @@ export default function ClosetScreen() {
     return { items, options };
   }, [garments, query, filters]);
   const { data, error, reload } = useLoad(fetcher);
+  const entrance = useEntrance(data != null);
+  const list = useRef<FlatList<Garment | typeof SPACER>>(null);
+  useScrollToTop(list);
   const items = data?.items ?? [];
   // Only act on garments that are visible, so a changed filter can never delete something unseen.
   const chosen = selected ? items.filter((g) => selected.has(g.id)).map((g) => g.id) : [];
@@ -170,6 +174,7 @@ export default function ClosetScreen() {
         </View>
       ) : (
         <FlatList
+          ref={list}
           style={{ flex: 1 }}
           data={grid}
           extraData={selected}
@@ -179,6 +184,7 @@ export default function ClosetScreen() {
           contentContainerStyle={{ padding: spacing.lg, paddingTop: spacing.sm, paddingBottom: spacing.xxl, gap: spacing.md }}
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="on-drag"
           initialNumToRender={8}
           windowSize={5}
           removeClippedSubviews
@@ -194,45 +200,46 @@ export default function ClosetScreen() {
               ) : null}
             </View>
           }
-          renderItem={({ item }) => {
+          renderItem={({ item, index }) => {
             if (!('name' in item)) return <View style={{ flex: 1 }} />;
             const g = item;
             const on = !!selected?.has(g.id);
             const category = g.class_id ? prettyName(classById(g.class_id)?.name ?? 'unknown') : 'Uncategorised';
             return (
-              <Pressable
-                onPress={() => (selected ? toggle(g.id) : router.push(`/garment/${g.id}`))}
-                onLongPress={() => toggle(g.id)}
-                accessibilityRole="button"
-                accessibilityLabel={`${garmentLabel(g)}, ${category}${g.favorite ? ', favourite' : ''}${g.in_laundry ? ', in laundry' : g.available ? '' : ', unavailable'}`}
-                accessibilityState={selected ? { selected: on } : undefined}
-                style={({ pressed }) => ({ flex: 1, opacity: pressed ? 0.85 : 1 })}
-              >
-                <View>
-                  <GarmentThumb uri={g.image_path} style={{ borderRadius: radius.lg, borderWidth: on ? 3 : 1, borderColor: on ? t.accent : t.border }} />
-                  {g.available ? null : (
-                    <View style={{ position: 'absolute', top: spacing.sm, left: spacing.sm, backgroundColor: 'rgba(0,0,0,0.65)', borderRadius: radius.pill }}>
-                      <Badge label={g.in_laundry ? 'In laundry' : 'Unavailable'} tone="warn" />
-                    </View>
-                  )}
-                  {g.favorite && !on ? (
-                    <View style={{ position: 'absolute', bottom: spacing.sm, right: spacing.sm, backgroundColor: t.bgElevated, borderRadius: radius.pill, padding: 5 }}>
-                      <Ionicons name="heart" size={14} color={t.accent} />
-                    </View>
-                  ) : null}
-                  {on ? (
-                    <View style={{ position: 'absolute', top: spacing.sm, right: spacing.sm, backgroundColor: t.accent, borderRadius: radius.pill, padding: 3 }}>
-                      <Ionicons name="checkmark" size={16} color={t.onAccent} />
-                    </View>
-                  ) : null}
-                </View>
-                <AppText variant="label" numberOfLines={1} style={{ marginTop: spacing.sm }}>
-                  {garmentLabel(g)}
-                </AppText>
-                <AppText variant="caption" color={t.muted} numberOfLines={1} style={{ marginTop: 2 }}>
-                  {category}
-                </AppText>
-              </Pressable>
+              <FadeIn index={index} entrance={entrance} style={{ flex: 1 }}>
+                <PressableScale
+                  onPress={() => (selected ? toggle(g.id) : router.push(`/garment/${g.id}`))}
+                  onLongPress={() => toggle(g.id)}
+                  accessibilityRole="button"
+                  accessibilityLabel={`${garmentLabel(g)}, ${category}${g.favorite ? ', favourite' : ''}${g.in_laundry ? ', in laundry' : g.available ? '' : ', unavailable'}`}
+                  accessibilityState={selected ? { selected: on } : undefined}
+                >
+                  <View>
+                    <GarmentThumb uri={g.image_path} style={{ borderRadius: radius.lg, borderWidth: on ? 3 : 1, borderColor: on ? t.accent : t.border }} />
+                    {g.available ? null : (
+                      <View style={{ position: 'absolute', top: spacing.sm, left: spacing.sm, backgroundColor: 'rgba(0,0,0,0.65)', borderRadius: radius.pill }}>
+                        <Badge label={g.in_laundry ? 'In laundry' : 'Unavailable'} tone="warn" />
+                      </View>
+                    )}
+                    {g.favorite && !on ? (
+                      <View style={{ position: 'absolute', bottom: spacing.sm, right: spacing.sm, backgroundColor: t.bgElevated, borderRadius: radius.pill, padding: 5 }}>
+                        <Ionicons name="heart" size={14} color={t.accent} />
+                      </View>
+                    ) : null}
+                    {on ? (
+                      <View style={{ position: 'absolute', top: spacing.sm, right: spacing.sm, backgroundColor: t.accent, borderRadius: radius.pill, padding: 3 }}>
+                        <Ionicons name="checkmark" size={16} color={t.onAccent} />
+                      </View>
+                    ) : null}
+                  </View>
+                  <AppText variant="label" numberOfLines={1} style={{ marginTop: spacing.sm }}>
+                    {garmentLabel(g)}
+                  </AppText>
+                  <AppText variant="caption" color={t.muted} numberOfLines={1} style={{ marginTop: 2 }}>
+                    {category}
+                  </AppText>
+                </PressableScale>
+              </FadeIn>
             );
           }}
         />

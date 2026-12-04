@@ -1,11 +1,9 @@
 import React from 'react';
 import {
-  AccessibilityInfo,
   ActivityIndicator,
   Animated,
   type DimensionValue,
   KeyboardAvoidingView,
-  Pressable,
   ScrollView,
   StyleProp,
   Text,
@@ -16,7 +14,11 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
+import { useScrollToTop } from 'expo-router';
+import { PressableScale, useReducedMotion } from './motion';
 import { radius, spacing, type as typ, useTheme } from '../theme';
+
+export { useReducedMotion };
 
 type IoniconName = React.ComponentProps<typeof Ionicons>['name'];
 
@@ -30,6 +32,8 @@ export function Screen({
   padded?: boolean;
 }) {
   const t = useTheme();
+  const scroller = React.useRef<React.ComponentRef<typeof ScrollView>>(null);
+  useScrollToTop(scroller); // tapping the active tab returns to the top
   const inner = (
     <View style={{ flex: scroll ? 0 : 1, padding: padded ? spacing.lg : 0, gap: spacing.lg }}>
       {children}
@@ -42,6 +46,7 @@ export function Screen({
         // opens (keyboardShouldPersistTaps lets a tap hit a button while the keyboard is up).
         <KeyboardAvoidingView style={{ flex: 1 }} behavior="padding">
           <ScrollView
+            ref={scroller}
             keyboardShouldPersistTaps="handled"
             keyboardDismissMode="on-drag"
             showsVerticalScrollIndicator={false}
@@ -121,13 +126,14 @@ export function Button({
   const fg = variant === 'primary' || variant === 'danger' ? t.onAccent : t.text;
   const border = variant === 'secondary' || variant === 'ghost' ? t.border : 'transparent';
   return (
-    <Pressable
+    <PressableScale
       onPress={disabled || loading ? undefined : onPress}
-      style={({ pressed }) => [
+      still={disabled || loading}
+      dim={0.9}
+      style={[
         {
           backgroundColor: bg,
-          opacity: disabled ? 0.5 : pressed ? 0.9 : 1,
-          transform: [{ scale: pressed && !disabled && !loading ? 0.98 : 1 }],
+          opacity: disabled ? 0.5 : 1,
           paddingVertical: 14,
           paddingHorizontal: spacing.lg,
           borderRadius: radius.md,
@@ -146,7 +152,7 @@ export function Button({
       accessibilityState={{ disabled: disabled || loading }}
     >
       {loading ? <ActivityIndicator color={fg} /> : <Text style={[typ.eyebrow, { color: fg, fontSize: 12, textAlign: 'center' }]}>{title}</Text>}
-    </Pressable>
+    </PressableScale>
   );
 }
 
@@ -219,12 +225,12 @@ export function Chip({
 }) {
   const t = useTheme();
   return (
-    <Pressable
+    <PressableScale
       onPress={onPress}
       accessibilityRole="button"
       accessibilityState={{ selected }}
       hitSlop={7}
-      style={({ pressed }) => ({
+      style={{
         minHeight: 34,
         paddingVertical: 6,
         paddingHorizontal: spacing.lg,
@@ -234,11 +240,10 @@ export function Chip({
         backgroundColor: selected ? t.accent : t.bgElevated,
         alignItems: 'center',
         justifyContent: 'center',
-        opacity: pressed ? 0.85 : 1,
-      })}
+      }}
     >
       <Text style={[typ.label, { color: selected ? t.onAccent : t.muted }]}>{label}</Text>
-    </Pressable>
+    </PressableScale>
   );
 }
 
@@ -338,23 +343,6 @@ export function TextField({
       }}
     />
   );
-}
-
-/** True when the OS "reduce motion" accessibility setting is on, so we can skip looping animations. */
-export function useReducedMotion(): boolean {
-  const [reduced, setReduced] = React.useState(false);
-  React.useEffect(() => {
-    let active = true;
-    AccessibilityInfo.isReduceMotionEnabled?.()
-      .then((v) => active && setReduced(!!v))
-      .catch(() => {});
-    const sub = AccessibilityInfo.addEventListener?.('reduceMotionChanged', (v) => setReduced(!!v));
-    return () => {
-      active = false;
-      sub?.remove?.();
-    };
-  }, []);
-  return reduced;
 }
 
 /** A neutral placeholder block for loading states, with a subtle reduce-motion-aware opacity pulse. */

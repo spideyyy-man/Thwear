@@ -86,7 +86,7 @@ export default function IngestScreen() {
   function denied(kind: string) {
     Alert.alert(
       'Permission needed',
-      `Wardrobe OS needs ${kind} access to add photos. Enable it in Settings.`,
+      `thwear needs ${kind} access to add photos. Enable it in Settings.`,
       [
         { text: 'Cancel', style: 'cancel' },
         { text: 'Open settings', onPress: () => void Linking.openSettings() },

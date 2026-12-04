@@ -13,6 +13,7 @@ import { PreferencesRepository } from '../../src/features/preferences/repository
 import { PlannerRepository } from '../../src/features/planner/repository';
 import { CollectionRepository } from '../../src/features/collections/repository';
 import { UndoProvider } from '../../src/components/Undo';
+import { flyToCloset, takeFlights } from '../../src/components/motion';
 import HomeScreen from '../../app/(tabs)/index';
 import ClosetScreen from '../../app/(tabs)/closet';
 import OutfitsScreen from '../../app/(tabs)/create';
@@ -34,6 +35,7 @@ jest.mock('expo-router', () => {
     useLocalSearchParams: () => mockParams,
     useFocusEffect: (effect: () => void | (() => void)) => useEffect(effect, [effect]),
     useNavigation: () => ({ dispatch: jest.fn() }),
+    useScrollToTop: () => {},
     usePreventRemove: () => {},
   };
 });
@@ -140,4 +142,12 @@ test('plan: choosing an outfit plans the day without marking it worn', async () 
   await fireEvent.press(await screen.findByText('Office'));
   await waitFor(async () => expect((await mockDb.planner.upcoming('2000-01-01')).length).toBe(1));
   expect(await mockDb.planner.history()).toEqual([]);
+});
+
+test('fly-to-closet: queued adds are capped and play only once', () => {
+  takeFlights();
+  flyToCloset();
+  flyToCloset(12);
+  expect(takeFlights()).toBe(3);
+  expect(takeFlights()).toBe(0);
 });

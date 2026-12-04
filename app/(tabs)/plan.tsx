@@ -6,6 +6,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useDb } from '../../src/providers/DatabaseProvider';
 import { AppText, Button, Card, LoadingView, Screen, ScreenHeader, SectionHeader, TextField } from '../../src/components/ui';
 import { LoadError, confirmDestructive, useAction, useLoad } from '../../src/components/screen-helpers';
+import { PressableScale } from '../../src/components/motion';
 import { useReducedMotion } from '../../src/components/ui';
 import { radius, spacing, useTheme } from '../../src/theme';
 import { addDays, formatDay, fromDateKey, toDateKey, weekOf } from '../../src/features/planner/dates';
@@ -184,12 +185,12 @@ export default function PlanScreen() {
             keyExtractor={(o) => o.id}
             contentContainerStyle={{ padding: spacing.lg, gap: spacing.sm }}
             renderItem={({ item: o }) => (
-              <Pressable onPress={() => pick(o.id)} accessibilityRole="button">
+              <PressableScale onPress={() => pick(o.id)} accessibilityRole="button">
                 <Card>
                   <AppText variant="heading">{o.name}</AppText>
                   {o.occasion ? <AppText variant="caption" color={t.muted}>{o.occasion}</AppText> : null}
                 </Card>
-              </Pressable>
+              </PressableScale>
             )}
           />
         </SafeAreaView>

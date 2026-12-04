@@ -1,6 +1,6 @@
 {
   "expo": {
-    "name": "Wardrobe OS",
+    "name": "thwear",
     "slug": "wardrobe-os",
     "version": "1.0.0",
     "orientation": "portrait",
@@ -27,13 +27,13 @@
       [
         "expo-camera",
         {
-          "cameraPermission": "Wardrobe OS uses the camera to photograph your garments."
+          "cameraPermission": "thwear uses the camera to photograph your garments."
         }
       ],
       [
         "expo-image-picker",
         {
-          "photosPermission": "Wardrobe OS imports garment photos from your gallery."
+          "photosPermission": "thwear imports garment photos from your gallery."
         }
       ],
       "expo-asset",

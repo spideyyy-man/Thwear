@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Modal, View } from 'react-native';
-import { AppText, Button, Card, TextField } from './ui';
+import { AppText, Button, Card, TextField, useReducedMotion } from './ui';
 import { spacing, useTheme } from '../theme';
 import { PASSWORD_MIN } from '../features/backup/crypto';
 
@@ -20,6 +20,7 @@ export function PasswordModal({
   onClose: () => void;
 }) {
   const t = useTheme();
+  const reducedMotion = useReducedMotion();
   const [first, setFirst] = useState('');
   const [second, setSecond] = useState('');
   const problem = !choosing
@@ -39,7 +40,7 @@ export function PasswordModal({
   }
 
   return (
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={() => done(false)}>
+    <Modal visible={visible} transparent animationType={reducedMotion ? 'none' : 'fade'} onRequestClose={() => done(false)}>
       <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.6)', justifyContent: 'center', padding: spacing.xl }}>
         <Card style={{ gap: spacing.md }}>
           <AppText variant="heading">{choosing ? 'Protect this backup' : 'Backup password'}</AppText>

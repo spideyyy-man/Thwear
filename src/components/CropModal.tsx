@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { Modal, View } from 'react-native';
 import { Image } from 'expo-image';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { AppText, Button } from './ui';
+import { AppText, Button, useReducedMotion } from './ui';
 import { spacing, useTheme } from '../theme';
 import { NO_TRIM, trimBy, type Trim } from '../features/garments/crop';
 
@@ -21,6 +21,7 @@ export function CropModal({
   onApply: (trim: Trim) => void;
 }) {
   const t = useTheme();
+  const reducedMotion = useReducedMotion();
   const [trim, setTrim] = useState<Trim>(NO_TRIM);
   const [ratio, setRatio] = useState(1);
   const [area, setArea] = useState({ width: 0, height: 0 });
@@ -36,7 +37,7 @@ export function CropModal({
   }
 
   return (
-    <Modal visible={visible} animationType="fade" onRequestClose={close}>
+    <Modal visible={visible} animationType={reducedMotion ? 'none' : 'fade'} onRequestClose={close}>
       <SafeAreaView style={{ flex: 1, backgroundColor: t.bg, padding: spacing.lg, gap: spacing.md }}>
         <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
           <AppText variant="title">Crop photo</AppText>

@@ -83,7 +83,7 @@ export class ZipWriter {
 }
 
 const view = (b: Uint8Array) => new DataView(b.buffer, b.byteOffset, b.byteLength);
-const BAD = 'This file is not a complete Wardrobe OS backup.';
+const BAD = 'This file is not a complete thwear backup.';
 
 export async function readZipEntries(r: ByteReader): Promise<Map<string, ZipEntry>> {
   if (r.size < 22) throw new Error(BAD);

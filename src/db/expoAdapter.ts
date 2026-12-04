@@ -37,12 +37,12 @@ export async function openExpoDatabase(name = 'wardrobe.db'): Promise<SQLiteDB> 
     sqlite = await import('expo-sqlite');
   } catch {
     throw new Error(
-      'SQLite is unavailable in this runtime. Wardrobe OS stores data in a native SQLite database — open it on an Android device or emulator (Expo Go or a dev build), not in a web browser.',
+      'SQLite is unavailable in this runtime. thwear stores data in a native SQLite database — open it on an Android device or emulator (Expo Go or a dev build), not in a web browser.',
     );
   }
   if (typeof sqlite.openDatabaseAsync !== 'function') {
     throw new Error(
-      'The ExpoSQLite native module was not found. Run Wardrobe OS on an Android device or emulator rather than the web preview.',
+      'The ExpoSQLite native module was not found. Run thwear on an Android device or emulator rather than the web preview.',
     );
   }
   const db = await sqlite.openDatabaseAsync(name);
