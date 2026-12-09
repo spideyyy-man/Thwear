@@ -3,10 +3,10 @@ import { Alert, FlatList, View } from 'react-native';
 import { useRouter, useScrollToTop } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useDb } from '../../src/providers/DatabaseProvider';
-import { AppText, Badge, Button, Card, Chip, EmptyState, ScreenHeader, Skeleton, TextField } from '../../src/components/ui';
+import { AppText, Badge, Button, Card, Chip, EmptyState, Rule, ScreenHeader, Skeleton, TextField } from '../../src/components/ui';
 import { OutfitComposition } from '../../src/components/OutfitComposition';
 import { LoadError, confirmDestructive, errorText, useLoad } from '../../src/components/screen-helpers';
-import { spacing, useTheme } from '../../src/theme';
+import { spacing, numeric, useTheme } from '../../src/theme';
 import { OCCASIONS } from '../../src/features/outfits/validation';
 import { formatDay } from '../../src/features/planner/dates';
 import { FadeIn, PressableScale, useEntrance } from '../../src/components/motion';
@@ -56,12 +56,12 @@ export default function OutfitsScreen() {
         ListHeaderComponentStyle={{ gap: spacing.md }}
         ListHeaderComponent={
           <View style={{ gap: spacing.md }}>
-            <ScreenHeader title="Outfits" action={<Button title="+ New" onPress={() => router.push('/outfit/new')} />} />
+            <ScreenHeader rule title="Outfits" action={<Button title="+ New" onPress={() => router.push('/outfit/new')} />} />
             <TextField value={search} onChangeText={setSearch} placeholder="Search outfits" />
             {data && data.groups.length > 0 ? (
               <View style={{ gap: spacing.md }}>
                 <AppText variant="eyebrow" color={t.muted}>Collections</AppText>
-                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.md }}>
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm }}>
                   {data.groups.map((g) => (
                     <Chip key={g.id} label={`${g.name} · ${g.outfit_count}`} selected={collectionId === g.id} onPress={() => setCollectionId(collectionId === g.id ? null : g.id)} />
                   ))}
@@ -83,12 +83,12 @@ export default function OutfitsScreen() {
               </View>
             ) : null}
             <AppText variant="eyebrow" color={t.muted}>Occasion and order</AppText>
-            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.md }}>
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm }}>
               {OCCASIONS.map((o) => (
                 <Chip key={o} label={o} selected={occasion === o} onPress={() => setOccasion(occasion === o ? null : o)} />
               ))}
             </View>
-            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.md }}>
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm }}>
               {SORTS.map((s) => (
                 <Chip key={s.key} label={s.label} selected={sort === s.key} onPress={() => setSort(s.key)} />
               ))}
@@ -120,12 +120,13 @@ export default function OutfitsScreen() {
             <PressableScale onPress={() => router.push(`/outfit/${o.id}`)} accessibilityRole="button">
               <Card style={{ gap: spacing.sm }}>
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm, flexWrap: 'wrap' }}>
-                  <AppText variant="heading">{o.name}</AppText>
+                  <AppText variant="heading" numberOfLines={2} style={{ flexShrink: 1 }}>{o.name}</AppText>
                   {o.occasion ? <Badge label={o.occasion} tone="neutral" /> : null}
                   {o.garment_count < 2 ? <Badge label="Incomplete" tone="warn" /> : null}
                 </View>
+                <Rule />
                 <OutfitComposition garments={o.garments} />
-                <AppText variant="caption" color={t.muted}>
+                <AppText variant="caption" color={t.muted} style={numeric}>
                   {o.garment_count} garment{o.garment_count === 1 ? '' : 's'} · {o.last_worn ? `last worn ${formatDay(o.last_worn)}` : 'not worn yet'}
                 </AppText>
               </Card>

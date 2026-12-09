@@ -9,7 +9,7 @@ export function Suggestions({ value, options, onPick }: { value: string; options
   const matches = options.filter((o) => o.toLowerCase() !== typed && o.toLowerCase().includes(typed)).slice(0, 6);
   if (matches.length === 0) return null;
   return (
-    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.md }}>
+    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm }}>
       {matches.map((m) => (
         <Chip key={m} label={m} onPress={() => onPick(m)} />
       ))}

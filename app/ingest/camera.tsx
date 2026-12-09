@@ -56,7 +56,7 @@ export default function CameraScreen() {
       <SafeAreaView style={{ flex: 1, backgroundColor: t.bg }}>
         <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: spacing.xl, gap: spacing.lg }}>
           <Ionicons name="camera-outline" size={48} color={t.muted} />
-          <AppText variant="heading" style={{ textAlign: 'center' }}>Camera access needed</AppText>
+          <AppText variant="heading" header style={{ textAlign: 'center' }}>Camera access needed</AppText>
           <AppText variant="body" color={t.muted} style={{ textAlign: 'center' }}>
             thwear uses the camera to capture garment photos. Nothing leaves your device.
           </AppText>
@@ -139,10 +139,10 @@ export default function CameraScreen() {
       {/* Top bar */}
       <SafeAreaView style={{ position: 'absolute', top: 0, left: 0, right: 0 }} edges={['top']}>
         <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', padding: spacing.lg }}>
-          <Pressable accessibilityRole="button" accessibilityLabel="Close camera" onPress={cancel} hitSlop={10} style={pillStyle}>
+          <Pressable accessibilityRole="button" accessibilityLabel="Close camera" onPress={cancel} hitSlop={10} style={pill(t.scrim)}>
             <Ionicons name="close" size={22} color="#fff" />
           </Pressable>
-          <Pressable accessibilityRole="button" accessibilityLabel="Switch camera" onPress={() => setFacing((f) => (f === 'back' ? 'front' : 'back'))} hitSlop={10} style={pillStyle}>
+          <Pressable accessibilityRole="button" accessibilityLabel="Switch camera" onPress={() => setFacing((f) => (f === 'back' ? 'front' : 'back'))} hitSlop={10} style={pill(t.scrim)}>
             <Ionicons name="camera-reverse-outline" size={22} color="#fff" />
           </Pressable>
         </View>
@@ -191,11 +191,12 @@ export default function CameraScreen() {
   );
 }
 
-const pillStyle = {
-  backgroundColor: 'rgba(0,0,0,0.5)',
+/** Dark circular control over the live preview; the scrim keeps it legible on any background. */
+const pill = (scrim: string) => ({
+  backgroundColor: scrim,
   borderRadius: 999,
   width: 40,
   height: 40,
   alignItems: 'center' as const,
   justifyContent: 'center' as const,
-};
+});

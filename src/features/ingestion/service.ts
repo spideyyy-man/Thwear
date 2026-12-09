@@ -1,5 +1,4 @@
 import type { SQLiteDB } from '../../db/port';
-import type { DetectionProvider, DetectionResult } from '../../detection/types';
 import { newId, nowIso } from '../../services/ids';
 import { IngestionRepository } from './repository';
 import type { IngestionSource } from './types';
@@ -53,11 +52,13 @@ export interface IngestionDeps {
 }
 
 /**
- * Bulk ingestion orchestration. Each photo is processed INDEPENDENTLY and committed on its own:
- *  hash -> dedupe check -> copy original to local storage -> run detection (placeholder) -> persist.
+ * Bulk photo import. Each photo is processed INDEPENDENTLY and committed on its own:
+ *  hash -> duplicate check -> copy the original to local storage -> persist the import record.
  * Because items are not wrapped in one big transaction, an interrupted batch leaves every
  * already-processed photo safely saved, and re-running skips duplicates via content_hash.
- * Detection never fabricates: the placeholder records MODEL_UNAVAILABLE ("NOT FOUND" in the UI).
+ *
+ * There is no detection step and no model: importing only stores the photo. The user then adds the
+ * garment by hand from that photo. Nothing is inferred or fabricated.
  */
 export class IngestionService {
   private readonly repo: IngestionRepository;
@@ -65,7 +66,6 @@ export class IngestionService {
   private readonly images: ImageStore;
   constructor(
     private readonly db: SQLiteDB,
-    private readonly provider: DetectionProvider,
     deps: IngestionDeps,
   ) {
     this.repo = new IngestionRepository(db);
@@ -97,7 +97,6 @@ export class IngestionService {
         const imageId = newId();
         const { path, bytes } = await this.images.saveOriginal(item.uri, id);
         uncommittedPath = path;
-        const detection = await this.provider.detect({ imagePath: path });
         const createdAt = nowIso();
 
         // The ingestion record and its image_metadata row are written in ONE transaction, so a photo
@@ -113,8 +112,6 @@ export class IngestionService {
             width: item.width ?? null,
             height: item.height ?? null,
             bytes,
-            detection_provider: detection.provider,
-            detection_status: detection.status,
             created_at: createdAt,
           });
           if (inserted) {
@@ -150,20 +147,5 @@ export class IngestionService {
       onProgress?.(i + 1, items.length);
     }
     return summary;
-  }
-
-  /**
-   * Re-run detection on an already-imported photo and persist the new status. This is the honest
-   * retry hook for the imported-photos library: with the V1 placeholder it stays MODEL_UNAVAILABLE
-   * ("NOT FOUND"), but the moment a real {@link DetectionProvider} is wired in, the same button
-   * yields real results with no further UI change. Returns the resulting status, or null if the
-   * record no longer exists.
-   */
-  async redetect(id: string): Promise<DetectionResult['status'] | null> {
-    const rec = await this.repo.getById(id);
-    if (!rec) return null;
-    const detection = await this.provider.detect({ imagePath: rec.original_path });
-    await this.repo.updateStatus(id, detection.status, detection.provider);
-    return detection.status;
   }
 }

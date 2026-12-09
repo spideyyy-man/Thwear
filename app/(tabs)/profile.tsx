@@ -3,9 +3,9 @@ import { Alert, Switch, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import Constants from 'expo-constants';
 import { useDb } from '../../src/providers/DatabaseProvider';
-import { AppText, Button, Card, Chip, LoadingView, Screen, ScreenHeader, SectionHeader } from '../../src/components/ui';
+import { AppText, Button, Card, Chip, LoadingView, Rule, Screen, ScreenHeader, SectionHeader } from '../../src/components/ui';
 import { LoadError, confirmDestructive, useAction, useLoad } from '../../src/components/screen-helpers';
-import { APPEARANCES, applyAppearance, spacing, useTheme } from '../../src/theme';
+import { APPEARANCES, applyAppearance, numeric, spacing, useTheme } from '../../src/theme';
 import { addFromBackup, exportBackup, openBackup, pickBackup, replaceWithBackup } from '../../src/features/backup/device';
 import { backupStatus } from '../../src/features/backup/reminder';
 import { PasswordModal } from '../../src/components/PasswordModal';
@@ -133,13 +133,14 @@ export default function ProfileScreen() {
 
   return (
     <Screen scroll>
-      <ScreenHeader title="Profile" />
+      <ScreenHeader rule title="Profile" />
 
-      <Card style={{ gap: spacing.md }}>
+      <Card style={{ paddingVertical: spacing.lg, gap: spacing.md }}>
         <SectionHeader title="Backup" />
         <AppText variant="caption" color={t.muted}>
           Your data exists only on this device. A backup is one file with your records and photos, saved wherever you choose.
         </AppText>
+        <Rule />
         <AppText variant="label" color={backup.due ? t.warn : t.text}>{backup.label}</AppText>
         <Button title="Back up now" onPress={() => setChoosingPassword(true)} loading={busy} />
         <Button title="Restore from backup" variant="secondary" onPress={() => void restore()} disabled={busy} />
@@ -165,15 +166,17 @@ export default function ProfileScreen() {
         }}
       />
 
-      <Card style={{ gap: spacing.sm }}>
+      <Card style={{ paddingVertical: spacing.lg, gap: spacing.md }}>
         <SectionHeader title="Wardrobe" />
+        <Rule />
         <Button title="Insights" variant="secondary" onPress={() => router.push('/insights')} />
         <Button title="Imported photos" variant="secondary" onPress={() => router.push('/ingest/history')} />
       </Card>
 
-      <Card>
+      <Card style={{ paddingVertical: spacing.lg }}>
         <SectionHeader title="Preferences" />
-        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.md, marginTop: spacing.md }}>
+        <Rule style={{ marginTop: spacing.sm }} />
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, marginTop: spacing.md }}>
           {APPEARANCES.map((choice) => (
             <Chip
               key={choice}
@@ -204,25 +207,28 @@ export default function ProfileScreen() {
         </View>
       </Card>
 
-      <Card style={{ gap: spacing.sm }}>
+      <Card style={{ paddingVertical: spacing.lg }}>
         <SectionHeader title="Storage" />
+        <Rule style={{ marginTop: spacing.sm }} />
         <Row label="Imported photos" value={`${data.photos} · ${formatBytes(data.imported)}`} />
         <Row label="Garment photos" value={formatBytes(data.owned)} />
         <Row label="Garments" value={String(data.garments)} />
-        <Row label="Outfits" value={String(data.outfits)} />
+        <Row label="Outfits" value={String(data.outfits)} last />
       </Card>
 
-      <Card style={{ gap: spacing.sm }}>
+      <Card style={{ paddingVertical: spacing.lg, gap: spacing.md }}>
         <SectionHeader title="Privacy" />
+        <Rule />
         <AppText variant="body" color={t.muted}>
           No account, no cloud, no tracking. Photos and records stay on this device unless you export them yourself.
         </AppText>
       </Card>
 
-      <Card style={{ gap: spacing.sm }}>
+      <Card style={{ paddingVertical: spacing.lg }}>
         <SectionHeader title="About" />
+        <Rule style={{ marginTop: spacing.sm }} />
         <Row label="Version" value={version} />
-        <Row label="Database schema" value={`v${data.schema}`} />
+        <Row label="Database schema" value={`v${data.schema}`} last />
       </Card>
 
       <Button title="Delete all data" variant="danger" onPress={wipe} disabled={busy} />
@@ -230,12 +236,15 @@ export default function ProfileScreen() {
   );
 }
 
-function Row({ label, value }: { label: string; value: string }) {
+function Row({ label, value, last = false }: { label: string; value: string; last?: boolean }) {
   const t = useTheme();
   return (
-    <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
-      <AppText variant="body" color={t.muted}>{label}</AppText>
-      <AppText variant="label">{value}</AppText>
+    <View style={{ gap: spacing.sm }}>
+      <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: spacing.md, paddingTop: spacing.sm }}>
+        <AppText variant="body" color={t.muted}>{label}</AppText>
+        <AppText variant="label" style={numeric} numberOfLines={1}>{value}</AppText>
+      </View>
+      {last ? null : <Rule />}
     </View>
   );
 }

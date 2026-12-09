@@ -9,14 +9,14 @@ import { IngestionRepository } from '../src/features/ingestion/repository';
 import { GarmentRepository } from '../src/features/garments/repository';
 import { OutfitRepository } from '../src/features/outfits/repository';
 import { PreferencesRepository } from '../src/features/preferences/repository';
-import { PlaceholderDetectionProvider, uiLabelForStatus } from '../src/detection';
-import type { DetectionProvider, DetectionResult } from '../src/detection';
 import { IngestionService } from '../src/features/ingestion/service';
 import type { ImageStore, ImportItem } from '../src/features/ingestion/service';
+import { LEGACY_INGESTION_PROVIDER, LEGACY_INGESTION_STATUS } from '../src/features/ingestion/types';
 import { validateOutfit } from '../src/features/outfits/validation';
 import { validateGarment } from '../src/features/garments/validation';
 import { garmentLabel } from '../src/features/garments/display';
 import { garmentEditChanges, garmentEditForm, validateGarmentEdit, type GarmentEditForm } from '../src/features/garments/edit';
+import { parsePriceToCents, centsToPriceText, formatMoney, isIsoDate, normalizeCurrency, isValidCurrencyText } from '../src/features/garments/money';
 import type { Garment } from '../src/features/garments/types';
 import { newId, nowIso } from '../src/services/ids';
 import { pushCapturedPhotos, drainCapturedPhotos, clearCapturedPhotos, pendingCaptureCount } from '../src/features/ingestion/cameraBuffer';
@@ -55,16 +55,6 @@ function makeFakeStore(beforeReturn?: (uri: string, id: string, path: string) =>
   };
 }
 
-/** A detector that throws for photos whose stored path matches a predicate (to test orphan cleanup). */
-class ConfigurableDetectionProvider implements DetectionProvider {
-  readonly id = 'configurable-test';
-  constructor(private readonly throwFor: (imagePath: string) => boolean = () => false) {}
-  async detect({ imagePath }: { imagePath: string }): Promise<DetectionResult> {
-    if (this.throwFor(imagePath)) throw new Error('detector exploded');
-    return { status: 'MODEL_UNAVAILABLE', detections: [], provider: this.id, modelVersion: null };
-  }
-}
-
 const item = (uri: string): ImportItem => ({ uri, source: 'gallery', width: 10, height: 10 });
 
 let passed = 0;
@@ -89,19 +79,11 @@ async function main() {
   const gc = await db.getFirstAsync<{ n: number }>('SELECT COUNT(*) AS n FROM garment_classes');
   ok('69 classes seeded (66 + 3 special)', gc?.n === 69 && gc?.n === ALL_CLASSES.length);
 
-  const prov = new PlaceholderDetectionProvider();
-  const res = await prov.detect({ imagePath: 'x' });
-  ok('placeholder returns MODEL_UNAVAILABLE + 0 detections', res.status === 'MODEL_UNAVAILABLE' && res.detections.length === 0);
-  ok('placeholder fabricates nothing (modelVersion null)', res.modelVersion === null);
-  ok('UI maps MODEL_UNAVAILABLE -> "NOT FOUND"', uiLabelForStatus('MODEL_UNAVAILABLE') === 'NOT FOUND');
-
   const ing = new IngestionRepository(db);
   const common = {
     image_id: newId(),
     source: 'gallery' as const,
     original_path: '/x.jpg',
-    detection_provider: prov.id,
-    detection_status: res.status,
     created_at: nowIso(),
   };
   ok('first ingestion insert succeeds', (await ing.insert({ id: newId(), content_hash: 'HASH1', ...common })) === true);
@@ -109,8 +91,16 @@ async function main() {
   ok('existsByHash true', await ing.existsByHash('HASH1'));
   ok('distinct hash imports', (await ing.insert({ id: newId(), content_hash: 'HASH2', ...common })) === true);
   ok('ingestion count = 2', (await ing.count()) === 2);
-  const st = await ing.countByStatus();
-  ok('all ingested are MODEL_UNAVAILABLE', st['MODEL_UNAVAILABLE'] === 2);
+  const legacy = await db.getAllAsync<{ detection_provider: string; detection_status: string }>(
+    'SELECT detection_provider, detection_status FROM ingestion_records',
+  );
+  ok(
+    'manual import writes the legacy columns without a detector',
+    legacy.length === 2 &&
+      legacy.every(
+        (r) => r.detection_provider === LEGACY_INGESTION_PROVIDER && r.detection_status === LEGACY_INGESTION_STATUS,
+      ),
+  );
 
   // Image/DB consistency: the ingestion record and its image_metadata row are written in one
   // transaction, so a failing metadata insert must roll back the ingestion row — no half-written import.
@@ -270,15 +260,15 @@ async function main() {
 
   // --- IngestionService orchestration (Phase 1 reliability) -----------------------------------
   // The full import pipeline — hash -> dedupe -> copy -> detect -> persist, per-photo and
-  // independently committed — verified off-device via injected fakes (fake image store + hash +
-  // configurable detector). This is the layer the UI depends on and was previously untested.
+  // independently committed — verified off-device via injected fakes (fake image store + hash).
+  // This is the layer the UI depends on and was previously untested.
   const svcDeps = (store: ImageStore) => ({ hashFile: async (uri: string) => 'H:' + uri, images: store });
 
   {
     const sdb = new NodeSqliteDB();
     await migrate(sdb);
     const fake = makeFakeStore();
-    const svc = new IngestionService(sdb, new PlaceholderDetectionProvider(), svcDeps(fake.store));
+    const svc = new IngestionService(sdb, svcDeps(fake.store));
     const sIng = new IngestionRepository(sdb);
     const sum = await svc.importBatch([item('file://a'), item('file://b')]);
     ok('service: both distinct photos imported', sum.imported === 2 && sum.duplicates === 0 && sum.failed === 0);
@@ -298,28 +288,42 @@ async function main() {
   }
 
   {
-    // Partial failure: one photo's detection throws AFTER its original was copied. That photo must
-    // fail WITHOUT losing the others, and its orphaned copy must be cleaned off disk.
+    // Partial failure: one photo cannot be copied (disk full). That photo must fail WITHOUT losing
+    // the others, and no file may be left behind.
     const sdb = new NodeSqliteDB();
     await migrate(sdb);
     const fake = makeFakeStore();
-    const badMarker = encodeURIComponent('file://bad');
-    const detector = new ConfigurableDetectionProvider((p) => p.includes(badMarker));
-    const svc = new IngestionService(sdb, detector, svcDeps(fake.store));
+    const svc = new IngestionService(sdb, svcDeps(fake.store));
     const sIng = new IngestionRepository(sdb);
+    fake.setFailSaveFor('file://bad');
     const sum = await svc.importBatch([item('file://good'), item('file://bad')]);
     ok('service: good photo imports while bad one fails', sum.imported === 1 && sum.failed === 1);
-    ok('service: failure surfaces a reason for the exact photo', sum.results.find((r) => r.uri === 'file://bad')?.error?.includes('detector exploded') === true);
+    ok(
+      'service: failure is reported against the exact photo',
+      sum.results.find((r) => r.uri === 'file://bad')?.error?.includes('disk full') === true,
+    );
     ok('service: only the successful photo is persisted', (await sIng.count()) === 1);
-    ok('service: the failed photo\'s orphaned copy was deleted', fake.deleted.length === 1 && fake.deleted[0]?.includes(badMarker) === true);
-    ok('service: no orphan copy remains on disk', fake.saved.size === 1 && [...fake.saved][0]?.includes(encodeURIComponent('file://good')) === true);
+    ok('service: nothing is written for the failed copy', fake.saved.size === 1 && fake.deleted.length === 0);
 
-    // Retry: the user re-runs ONLY the failed photo; detection now succeeds -> it imports cleanly.
-    const okDetector = new ConfigurableDetectionProvider(() => false);
-    const retrySvc = new IngestionService(sdb, okDetector, svcDeps(fake.store));
-    const retry = await retrySvc.importBatch([item('file://bad')]);
+    // Retry once the disk problem is gone: only the failed photo is retried and imports cleanly.
+    fake.setFailSaveFor(null);
+    const retry = await svc.importBatch([item('file://bad')]);
     ok('service: retrying the failed photo imports it', retry.imported === 1 && retry.failed === 0);
     ok('service: retry brings the count up to both photos', (await sIng.count()) === 2);
+  }
+
+  {
+    // A failure AFTER the copy (the database write fails) must delete the just-copied orphan and
+    // leave no ingestion row — a failed import must not leak bytes onto the device.
+    const sdb = new NodeSqliteDB();
+    await migrate(sdb);
+    await sdb.execAsync('ALTER TABLE image_metadata RENAME TO image_metadata_off');
+    const fake = makeFakeStore();
+    const svc = new IngestionService(sdb, svcDeps(fake.store));
+    const sum = await svc.importBatch([item('file://orphan')]);
+    ok('service: a post-copy failure is reported', sum.failed === 1 && sum.imported === 0);
+    ok('service: a post-copy failure leaves no ingestion row', (await new IngestionRepository(sdb).count()) === 0);
+    ok('service: the orphaned copy is deleted from disk', fake.deleted.length === 1 && fake.saved.size === 0);
   }
 
   {
@@ -330,14 +334,13 @@ async function main() {
     await migrate(sdb);
     const sIng = new IngestionRepository(sdb);
     const raceCommon = {
-      image_id: newId(), source: 'gallery' as const, original_path: '/pre.jpg',
-      detection_provider: 'x', detection_status: 'MODEL_UNAVAILABLE' as const, created_at: nowIso(),
+      image_id: newId(), source: 'gallery' as const, original_path: '/pre.jpg', created_at: nowIso(),
     };
     const fake = makeFakeStore(async (uri) => {
       // Simulate another import winning the race: insert the same content_hash mid-copy.
       await sIng.insert({ id: newId(), content_hash: 'H:' + uri, ...raceCommon });
     });
-    const svc = new IngestionService(sdb, new PlaceholderDetectionProvider(), svcDeps(fake.store));
+    const svc = new IngestionService(sdb, svcDeps(fake.store));
     const sum = await svc.importBatch([item('file://race')]);
     ok('service: lost-race photo is counted as a duplicate', sum.duplicates === 1 && sum.imported === 0);
     ok('service: lost-race copy is deleted (no orphan)', fake.deleted.length === 1 && fake.saved.size === 0);
@@ -351,7 +354,7 @@ async function main() {
     const sdb = new NodeSqliteDB();
     await migrate(sdb);
     const fake = makeFakeStore();
-    const svc = new IngestionService(sdb, new PlaceholderDetectionProvider(), svcDeps(fake.store));
+    const svc = new IngestionService(sdb, svcDeps(fake.store));
     const sIng = new IngestionRepository(sdb);
     const sum = await svc.importBatch([item('file://1'), item('file://2'), item('file://3')]);
     const authoritative = await sIng.count();
@@ -463,7 +466,7 @@ async function main() {
       const { row, attrs } = await snapshot();
       const form = garmentEditForm(row, attrs);
       const changes = garmentEditChanges(form, { ...form, ...change });
-      const check = validateGarmentEdit(changes);
+      const check = validateGarmentEdit(changes, { ...form, ...change });
       if (check.ok) await lgr.updateWithAttributes(lid, changes.patch, changes.attrs, nowIso());
       return { check, changes };
     };
@@ -509,7 +512,77 @@ async function main() {
     ok('legacy edit: attribute edit leaves garment columns alone', (Object.keys(s4.row) as (keyof Garment)[]).every((k) => k === 'updated_at' || s4.row[k] === s7.row[k]));
   }
 
-  // --- Closet combined query: search + category + availability + sort (Phase 3) ---------------
+  // --- Purchase details + duplicate (Phase 2) --------------------------------------------------
+  // Money is stored in integer cents, purchase metadata is optional, and duplicating a garment copies
+  // it without ever duplicating the photo bytes or losing the original when one copy is deleted.
+  {
+    ok('money: "49.99" parses to 4999 cents', parsePriceToCents('49.99') === 4999);
+    ok('money: "50" parses to 5000 cents', parsePriceToCents('50') === 5000);
+    ok('money: comma decimals are accepted', parsePriceToCents('49,5') === 4950);
+    ok('money: three decimal places is invalid', parsePriceToCents('49.999') === 'invalid');
+    ok('money: letters are invalid', parsePriceToCents('cheap') === 'invalid');
+    ok('money: an empty price clears it', parsePriceToCents('  ') === null);
+    ok('money: cents render as "49.99"', centsToPriceText(4999) === '49.99' && centsToPriceText(null) === '');
+    ok('money: price formats with currency', formatMoney(4999, 'USD') === '49.99 USD' && formatMoney(null, 'USD') === null);
+    ok('money: real dates pass, impossible ones fail', isIsoDate('2025-02-28') && isIsoDate('2024-02-29') && !isIsoDate('2025-02-30') && !isIsoDate('28/02/2025'));
+    ok('money: currency normalises to a 3-letter code', normalizeCurrency(' usd ') === 'USD' && normalizeCurrency('dollars') === null && isValidCurrencyText(''));
+
+    const pdb = new NodeSqliteDB();
+    await migrate(pdb);
+    await seedTaxonomy(pdb);
+    const pgr = new GarmentRepository(pdb);
+    const pid = newId();
+    const pt = '2025-03-01T10:00:00.000Z';
+    await pgr.createWithAttributes(
+      {
+        id: pid, class_id: 101, name: 'Navy Tee', color: 'Navy', image_path: '/own/navy.jpg', bytes: 2048,
+        purchase_date: '2024-11-05', purchase_price_cents: 4999, purchase_currency: 'USD',
+        created_at: pt, updated_at: pt,
+      },
+      { brand: 'Acme', material: 'Cotton', season: 'Summer' },
+    );
+    const stored = (await pgr.getById(pid))!;
+    ok('purchase: date, cents and currency round-trip', stored.purchase_date === '2024-11-05' && stored.purchase_price_cents === 4999 && stored.purchase_currency === 'USD');
+    ok('purchase: owned bytes still count once', (await pgr.totalOwnedImageBytes()) === 2048);
+
+    const dupId = await pgr.duplicate(pid, newId(), '2025-03-02T10:00:00.000Z');
+    const dup = (await pgr.getById(dupId!))!;
+    ok('duplicate: creates a second row', dupId != null && (await pgr.count()) === 2 && dupId !== pid);
+    ok(
+      'duplicate: copies category, colour, photo, attributes and purchase details',
+      dup.class_id === 101 && dup.color === 'Navy' && dup.image_path === '/own/navy.jpg' &&
+        dup.purchase_price_cents === 4999 && dup.purchase_currency === 'USD' &&
+        (await pgr.getAttributes(dup.id)).brand === 'Acme',
+    );
+    ok('duplicate: the copy is available and not favourited', dup.available === 1 && dup.favorite === 0 && dup.in_laundry === 0);
+    ok('duplicate: a shared photo is never counted twice in storage', (await pgr.totalOwnedImageBytes()) === 2048);
+    const delDup = await pgr.removeWithImage(dup.id);
+    ok('duplicate: deleting one copy keeps the photo the other still uses', delDup.orphanImagePath === null && (await pgr.getById(pid))?.image_path === '/own/navy.jpg');
+    ok('duplicate: a missing source returns null', (await pgr.duplicate('nope', newId(), pt)) === null);
+
+    // Editing purchase fields: only the changed field is written and invalid input is rejected.
+    const form0 = garmentEditForm((await pgr.getById(pid))!, await pgr.getAttributes(pid));
+    const priceChange = garmentEditChanges(form0, { ...form0, purchasePrice: '59.50' });
+    ok('edit: a new price becomes integer cents', priceChange.patch.purchase_price_cents === 5950);
+    ok('edit: an invalid price is rejected by validation', !validateGarmentEdit(garmentEditChanges(form0, { ...form0, purchasePrice: 'abc' }), { ...form0, purchasePrice: 'abc' }).ok);
+    ok('edit: an invalid date is rejected by validation', !validateGarmentEdit(garmentEditChanges(form0, { ...form0, purchaseDate: '2024-13-01' }), { ...form0, purchaseDate: '2024-13-01' }).ok);
+    ok('edit: clearing purchase date is allowed', garmentEditChanges(form0, { ...form0, purchaseDate: '' }).patch.purchase_date === null);
+    ok('edit: an untouched purchase block writes nothing', Object.keys(garmentEditChanges(form0, { ...form0 }).patch).length === 0);
+
+    // Migration 9 is additive: a v8 database keeps its garments and gains the nullable columns.
+    const v8 = new NodeSqliteDB();
+    await v8.execAsync(MIGRATIONS.slice(0, 8).map((m) => m.up).join('\n'));
+    await v8.execAsync('PRAGMA user_version = 8');
+    await v8.runAsync(
+      `INSERT INTO garments (id, name, created_at, updated_at) VALUES ('legacy', 'Old coat', ?, ?)`,
+      [pt, pt],
+    );
+    await migrate(v8);
+    const upgraded = await v8.getFirstAsync<{ name: string; purchase_price_cents: number | null }>('SELECT name, purchase_price_cents FROM garments WHERE id = ?', ['legacy']);
+    ok('migration 9: a v8 wardrobe upgrades and keeps its garments', upgraded?.name === 'Old coat' && upgraded?.purchase_price_cents === null);
+  }
+
+
   // The single browse query must COMBINE filters (older code made search and category exclusive) and
   // honour the sort order, all in SQL so it scales. class_id 101 = t_shirt (macro 1 / upperwear),
   // 201 = jeans (macro 2 / lowerwear), 301 = a jacket class (macro 3 / outerwear per the taxonomy).
@@ -584,18 +657,24 @@ async function main() {
     ok('unfinished: converting one leaves one outstanding', (await uIng.countWithoutGarment()) === 1);
   }
 
-  // --- Re-run detection on an imported photo (Phase 2) ----------------------------------------
+  // --- Import lifecycle without detection ------------------------------------------------------
+  // A photo is imported once, stays a duplicate while its record exists, and can be imported again
+  // after the user deletes the record. This replaces the old "re-run detection" retry action.
   {
     const rdb = new NodeSqliteDB();
     await migrate(rdb);
     const rIng = new IngestionRepository(rdb);
     const fake = makeFakeStore();
-    const svc = new IngestionService(rdb, new PlaceholderDetectionProvider(), svcDeps(fake.store));
-    await svc.importBatch([item('file://redetect')]);
+    const svc = new IngestionService(rdb, svcDeps(fake.store));
+    const first = await svc.importBatch([item('file://reimport')]);
+    ok('import lifecycle: first import succeeds', first.imported === 1 && first.failed === 0);
+    const again = await svc.importBatch([item('file://reimport')]);
+    ok('import lifecycle: a second import is a duplicate', again.duplicates === 1 && again.imported === 0);
     const rec = (await rIng.list())[0]!;
-    const status = await svc.redetect(rec.id);
-    ok('redetect: returns the provider status (honest NOT FOUND with placeholder)', status === 'MODEL_UNAVAILABLE');
-    ok('redetect: a missing record returns null', (await svc.redetect('nope')) === null);
+    const del = await rIng.deleteImport(rec.id);
+    ok('import lifecycle: an unconverted import can be deleted', del.blockedByGarment === false && del.orphanImagePath === rec.original_path);
+    const third = await svc.importBatch([item('file://reimport')]);
+    ok('import lifecycle: the same photo can be imported again after deletion', third.imported === 1);
   }
 
   // --- App-restart persistence (Phase 1) ------------------------------------------------------
@@ -652,13 +731,26 @@ async function main() {
       detection_provider: 'placeholder', detection_status: 'MODEL_UNAVAILABLE', created_at: nowIso(),
     });
     ok('imports: a new photo has no garments', (await ing.list(-1))[0]?.garment_count === 0);
+    const ids: string[] = [];
     for (let i = 0; i < 2; i++) {
-      await gr.create({ id: newId(), class_id: 101, ingestion_id: recId, image_path: '/p.jpg', created_at: nowIso(), updated_at: nowIso() });
+      const id = newId();
+      ids.push(id);
+      await gr.create({ id, class_id: 101, ingestion_id: recId, image_path: '/p.jpg', created_at: nowIso(), updated_at: nowIso() });
     }
     ok('imports: one photo can hold several garments', (await ing.list(-1))[0]?.garment_count === 2);
     ok('imports: garments are listed by their photo', (await gr.listByIngestion(recId)).length === 2);
     ok('closet: searching the displayed class name matches', (await gr.query({ search: 't shirt' })).length === 2);
     ok('closet: limit -1 returns everything', (await gr.query({ limit: -1 })).length === 2);
+    await gr.setAttributes(ids[0]!, { material: 'Linen', season: 'Summer' });
+    ok(
+      'closet: material and season filters narrow results and combine',
+      (await gr.query({ material: 'linen' })).length === 1 &&
+        (await gr.query({ season: 'SUMMER' })).length === 1 &&
+        (await gr.query({ material: 'Linen', season: 'Summer' })).length === 1 &&
+        (await gr.query({ material: 'Linen', season: 'Winter' })).length === 0,
+    );
+    const facets = await gr.filterOptions();
+    ok('closet: filter options list materials and seasons', facets.materials.includes('Linen') && facets.seasons.includes('Summer'));
     db.close();
   }
 

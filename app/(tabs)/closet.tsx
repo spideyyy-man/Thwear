@@ -4,10 +4,10 @@ import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect, useRouter, useScrollToTop } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useDb } from '../../src/providers/DatabaseProvider';
-import { AppText, Badge, Button, Chip, EmptyState, ScreenHeader, Skeleton, TextField } from '../../src/components/ui';
+import { AppText, Badge, Button, Chip, EmptyState, Rule, ScreenHeader, Skeleton, TextField } from '../../src/components/ui';
 import { GarmentThumb } from '../../src/components/GarmentThumb';
 import { LoadError, confirmDestructive, useAction, useLoad } from '../../src/components/screen-helpers';
-import { radius, spacing, useTheme } from '../../src/theme';
+import { numeric, radius, spacing, useTheme } from '../../src/theme';
 import { classById, prettyName } from '../../src/taxonomy/taxonomy';
 import type { Garment } from '../../src/features/garments/types';
 import { ClosetFilters, NO_FILTERS, filterCount, type Filters } from '../../src/components/ClosetFilters';
@@ -119,6 +119,7 @@ export default function ClosetScreen() {
     <SafeAreaView style={{ flex: 1, backgroundColor: t.bg }} edges={['top']}>
       <View style={{ paddingHorizontal: spacing.lg, paddingTop: spacing.lg, gap: spacing.md, paddingBottom: spacing.xs }}>
         <ScreenHeader
+          rule
           title={selected ? `${chosen.length} selected` : 'Closet'}
           action={
             selected ? (
@@ -144,6 +145,8 @@ export default function ClosetScreen() {
         value={filters}
         colors={data?.options.colors ?? []}
         brands={data?.options.brands ?? []}
+        materials={data?.options.materials ?? []}
+        seasons={data?.options.seasons ?? []}
         onChange={setFilters}
         onClose={() => setFiltering(false)}
       />
@@ -190,7 +193,7 @@ export default function ClosetScreen() {
           removeClippedSubviews
           ListHeaderComponent={
             <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-              <AppText variant="caption" color={t.muted}>
+              <AppText variant="caption" color={t.muted} style={numeric}>
                 {items.length} garment{items.length === 1 ? '' : 's'}
               </AppText>
               {selected ? (
@@ -214,10 +217,10 @@ export default function ClosetScreen() {
                   accessibilityLabel={`${garmentLabel(g)}, ${category}${g.favorite ? ', favourite' : ''}${g.in_laundry ? ', in laundry' : g.available ? '' : ', unavailable'}`}
                   accessibilityState={selected ? { selected: on } : undefined}
                 >
-                  <View>
-                    <GarmentThumb uri={g.image_path} style={{ borderRadius: radius.lg, borderWidth: on ? 3 : 1, borderColor: on ? t.accent : t.border }} />
+                  <View style={{ borderWidth: 1, borderColor: on ? t.accent : t.border, borderRadius: radius.lg, overflow: 'hidden' }}>
+                    <GarmentThumb uri={g.image_path} style={{ borderRadius: 0 }} />
                     {g.available ? null : (
-                      <View style={{ position: 'absolute', top: spacing.sm, left: spacing.sm, backgroundColor: 'rgba(0,0,0,0.65)', borderRadius: radius.pill }}>
+                      <View style={{ position: 'absolute', top: spacing.sm, left: spacing.sm }}>
                         <Badge label={g.in_laundry ? 'In laundry' : 'Unavailable'} tone="warn" />
                       </View>
                     )}
@@ -232,12 +235,14 @@ export default function ClosetScreen() {
                       </View>
                     ) : null}
                   </View>
-                  <AppText variant="label" numberOfLines={1} style={{ marginTop: spacing.sm }}>
-                    {garmentLabel(g)}
-                  </AppText>
-                  <AppText variant="caption" color={t.muted} numberOfLines={1} style={{ marginTop: 2 }}>
-                    {category}
-                  </AppText>
+                  <View style={{ marginTop: spacing.sm, gap: spacing.xxs }}>
+                    <AppText variant="label" numberOfLines={1}>
+                      {garmentLabel(g)}
+                    </AppText>
+                    <AppText variant="caption" color={t.muted} numberOfLines={1}>
+                      {category}
+                    </AppText>
+                  </View>
                 </PressableScale>
               </FadeIn>
             );
@@ -246,7 +251,9 @@ export default function ClosetScreen() {
       )}
 
       {selected && chosen.length > 0 ? (
-        <View style={{ padding: spacing.md, gap: spacing.sm, borderTopWidth: 1, borderTopColor: t.border, backgroundColor: t.bgElevated }}>
+        <View style={{ gap: spacing.sm, backgroundColor: t.bgElevated }}>
+          <Rule />
+          <View style={{ gap: spacing.sm, padding: spacing.md }}>
           {bulkField ? (
             <>
               <TextField value={bulkValue} onChangeText={setBulkValue} placeholder={`Set ${bulkField} for ${chosen.length}`} autoFocus />
@@ -278,6 +285,7 @@ export default function ClosetScreen() {
               </View>
             </>
           )}
+          </View>
         </View>
       ) : null}
     </SafeAreaView>

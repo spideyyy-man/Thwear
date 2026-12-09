@@ -4,8 +4,10 @@ import {
   Animated,
   type DimensionValue,
   KeyboardAvoidingView,
+  Pressable,
   ScrollView,
   StyleProp,
+  StyleSheet,
   Text,
   TextInput,
   TextStyle,
@@ -16,7 +18,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useScrollToTop } from 'expo-router';
 import { PressableScale, useReducedMotion } from './motion';
-import { radius, spacing, type as typ, useTheme } from '../theme';
+import { numeric, radius, spacing, type as typ, useTheme } from '../theme';
 
 export { useReducedMotion };
 
@@ -68,22 +70,49 @@ export function AppText({
   color,
   style,
   numberOfLines,
+  header = false,
 }: {
   children: React.ReactNode;
   variant?: keyof typeof typ;
   color?: string;
   style?: StyleProp<TextStyle>;
   numberOfLines?: number;
+  /** Marks the text as a heading so a screen reader can jump between sections. */
+  header?: boolean;
 }) {
   const t = useTheme();
   return (
-    <Text numberOfLines={numberOfLines} style={[typ[variant], { color: color ?? t.text }, style]}>
+    <Text
+      numberOfLines={numberOfLines}
+      accessibilityRole={header ? 'header' : undefined}
+      style={[typ[variant], { color: color ?? t.text }, style]}
+    >
       {children}
     </Text>
   );
 }
 
-export function Card({ children, style }: { children: React.ReactNode; style?: StyleProp<ViewStyle> }) {
+/** A hairline divider. The editorial system divides with rules rather than boxes. */
+export function Rule({ inset = 0, style }: { inset?: number; style?: StyleProp<ViewStyle> }) {
+  const t = useTheme();
+  return (
+    <View
+      accessibilityElementsHidden
+      importantForAccessibility="no"
+      style={[{ height: StyleSheet.hairlineWidth, backgroundColor: t.rule, marginHorizontal: inset }, style]}
+    />
+  );
+}
+
+export function Card({
+  children,
+  style,
+  padded = true,
+}: {
+  children: React.ReactNode;
+  style?: StyleProp<ViewStyle>;
+  padded?: boolean;
+}) {
   const t = useTheme();
   return (
     <View
@@ -91,9 +120,9 @@ export function Card({ children, style }: { children: React.ReactNode; style?: S
         {
           backgroundColor: t.card,
           borderRadius: radius.lg,
-          borderWidth: 1,
+          borderWidth: StyleSheet.hairlineWidth * 2,
           borderColor: t.border,
-          padding: spacing.lg,
+          padding: padded ? spacing.lg : 0,
         },
         style,
       ]}
@@ -133,15 +162,15 @@ export function Button({
       style={[
         {
           backgroundColor: bg,
-          opacity: disabled ? 0.5 : 1,
+          opacity: disabled ? 0.45 : 1,
           paddingVertical: 14,
           paddingHorizontal: spacing.lg,
           borderRadius: radius.md,
-          borderWidth: 1,
+          borderWidth: variant === 'secondary' || variant === 'ghost' ? 1 : 0,
           borderColor: border,
           alignItems: 'center',
           justifyContent: 'center',
-          minHeight: 48,
+          minHeight: 50,
           flexDirection: 'row',
           gap: spacing.sm,
         },
@@ -151,7 +180,11 @@ export function Button({
       accessibilityLabel={accessibilityLabel}
       accessibilityState={{ disabled: disabled || loading }}
     >
-      {loading ? <ActivityIndicator color={fg} /> : <Text style={[typ.eyebrow, { color: fg, fontSize: 12, textAlign: 'center' }]}>{title}</Text>}
+      {loading ? (
+        <ActivityIndicator color={fg} />
+      ) : (
+        <Text style={[typ.label, { color: fg, textAlign: 'center' }]}>{title}</Text>
+      )}
     </PressableScale>
   );
 }
@@ -165,20 +198,23 @@ export function Badge({ label, tone = 'neutral' }: { label: string; tone?: 'neut
         alignSelf: 'flex-start',
         paddingHorizontal: spacing.sm,
         paddingVertical: 3,
-        borderRadius: radius.pill,
-        borderWidth: 1,
+        borderRadius: radius.sm,
+        backgroundColor: t.bgElevated,
+        borderWidth: StyleSheet.hairlineWidth * 2,
         borderColor: color,
       }}
     >
-      <Text style={[typ.caption, { color }]}>{label}</Text>
+      <Text style={[typ.caption, { color, letterSpacing: 0.2 }]}>{label}</Text>
     </View>
   );
 }
 
 export function SectionHeader({ title, action }: { title: string; action?: React.ReactNode }) {
   return (
-    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-      <AppText variant="heading">{title}</AppText>
+    <View style={{ flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', gap: spacing.md }}>
+      <AppText variant="heading" header style={{ flex: 1 }}>
+        {title}
+      </AppText>
       {action}
     </View>
   );
@@ -192,28 +228,34 @@ export function ScreenHeader({
   title,
   subtitle,
   action,
+  rule = false,
 }: {
   title: string;
   subtitle?: string;
   action?: React.ReactNode;
+  /** Draw a hairline under the title block; use on screens that open with dense content. */
+  rule?: boolean;
 }) {
   const t = useTheme();
   return (
-    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.md }}>
-      <View style={{ flex: 1 }}>
-        <AppText variant="title">{title}</AppText>
-        {subtitle ? (
-          <AppText variant="body" color={t.muted} style={{ marginTop: 2 }}>
-            {subtitle}
-          </AppText>
-        ) : null}
+    <View style={{ gap: spacing.sm }}>
+      <View style={{ flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: spacing.md }}>
+        <View style={{ flex: 1, gap: spacing.xxs }}>
+          <AppText variant="title" header>{title}</AppText>
+          {subtitle ? (
+            <AppText variant="lede" color={t.muted}>
+              {subtitle}
+            </AppText>
+          ) : null}
+        </View>
+        {action ? <View style={{ paddingTop: spacing.xs }}>{action}</View> : null}
       </View>
-      {action ? <View>{action}</View> : null}
+      {rule ? <Rule style={{ marginTop: spacing.xs }} /> : null}
     </View>
   );
 }
 
-/** Compact, fixed-height filter pill. Consistent dimensions; clear selected / unselected states. */
+/** Compact, fixed-height filter pill. Tinted when selected so a dense row stays calm. */
 export function Chip({
   label,
   selected = false,
@@ -231,18 +273,18 @@ export function Chip({
       accessibilityState={{ selected }}
       hitSlop={7}
       style={{
-        minHeight: 34,
+        minHeight: 36,
         paddingVertical: 6,
         paddingHorizontal: spacing.lg,
         borderRadius: radius.pill,
         borderWidth: 1,
         borderColor: selected ? t.accent : t.border,
-        backgroundColor: selected ? t.accent : t.bgElevated,
+        backgroundColor: selected ? t.accentSoft : t.bgElevated,
         alignItems: 'center',
         justifyContent: 'center',
       }}
     >
-      <Text style={[typ.label, { color: selected ? t.onAccent : t.muted }]}>{label}</Text>
+      <Text style={[typ.label, { color: selected ? t.accent : t.muted }]}>{label}</Text>
     </PressableScale>
   );
 }
@@ -250,9 +292,11 @@ export function Chip({
 export function StatTile({ value, label }: { value: string | number; label: string }) {
   const t = useTheme();
   return (
-    <Card style={{ flex: 1, padding: spacing.lg }}>
-      <AppText variant="display">{value}</AppText>
-      <AppText variant="caption" color={t.muted} style={{ marginTop: 2 }}>
+    <Card style={{ flex: 1, paddingVertical: spacing.md, paddingHorizontal: spacing.lg, gap: spacing.xxs }}>
+      <AppText variant="display" style={[numeric, { fontSize: 30, lineHeight: 36 }]} numberOfLines={1}>
+        {value}
+      </AppText>
+      <AppText variant="caption" color={t.muted} numberOfLines={2}>
         {label}
       </AppText>
     </Card>
@@ -272,15 +316,15 @@ export function EmptyState({
 }) {
   const t = useTheme();
   return (
-    <Card style={{ alignItems: 'center', paddingVertical: spacing.xl, gap: spacing.sm }}>
+    <Card style={{ alignItems: 'center', paddingVertical: spacing.xl + spacing.xs, gap: spacing.sm }}>
       {icon ? (
         <View
           style={{
-            width: 56,
-            height: 56,
-            borderRadius: 28,
+            width: 60,
+            height: 60,
+            borderRadius: radius.lg,
             backgroundColor: t.bgElevated,
-            borderWidth: 1,
+            borderWidth: StyleSheet.hairlineWidth * 2,
             borderColor: t.border,
             alignItems: 'center',
             justifyContent: 'center',
@@ -290,8 +334,10 @@ export function EmptyState({
           <Ionicons name={icon} size={24} color={t.muted} />
         </View>
       ) : null}
-      <AppText variant="heading">{title}</AppText>
-      <AppText variant="body" color={t.muted} style={{ textAlign: 'center' }}>
+      <AppText variant="heading" header style={{ textAlign: 'center' }}>
+        {title}
+      </AppText>
+      <AppText variant="body" color={t.muted} style={{ textAlign: 'center', maxWidth: 320 }}>
         {message}
       </AppText>
       {action ? <View style={{ marginTop: spacing.sm, alignSelf: 'stretch' }}>{action}</View> : null}
@@ -307,6 +353,9 @@ export function TextField({
   multiline,
   label,
   secure,
+  keyboardType,
+  autoCapitalize,
+  maxLength,
 }: {
   secure?: boolean;
   value: string;
@@ -316,29 +365,38 @@ export function TextField({
   multiline?: boolean;
   /** Screen-reader name; defaults to the placeholder. */
   label?: string;
+  keyboardType?: React.ComponentProps<typeof TextInput>['keyboardType'];
+  autoCapitalize?: React.ComponentProps<typeof TextInput>['autoCapitalize'];
+  maxLength?: number;
 }) {
   const t = useTheme();
+  const [focused, setFocused] = React.useState(false);
   return (
     <TextInput
       value={value}
       secureTextEntry={secure}
-      autoCapitalize={secure ? 'none' : undefined}
+      keyboardType={keyboardType}
+      autoCapitalize={secure ? 'none' : autoCapitalize}
+      maxLength={maxLength}
       accessibilityLabel={label ?? placeholder}
       onChangeText={onChangeText}
+      onFocus={() => setFocused(true)}
+      onBlur={() => setFocused(false)}
       placeholder={placeholder}
-      placeholderTextColor={t.muted}
+      placeholderTextColor={t.faint}
       autoFocus={autoFocus}
       multiline={multiline}
       style={{
-        backgroundColor: t.bgElevated,
-        borderWidth: 1,
-        borderColor: t.border,
+        backgroundColor: focused ? t.card : t.bgElevated,
+        borderWidth: focused ? 1.5 : 1,
+        borderColor: focused ? t.accent : t.border,
         borderRadius: radius.md,
         color: t.text,
         paddingHorizontal: spacing.md,
         paddingVertical: 12,
-        fontSize: 15,
-        minHeight: multiline ? 88 : 48,
+        fontSize: 16,
+        lineHeight: 22,
+        minHeight: multiline ? 96 : 50,
         textAlignVertical: multiline ? 'top' : 'center',
       }}
     />
@@ -376,7 +434,14 @@ export function Skeleton({
   return (
     <Animated.View
       style={[
-        { width, borderRadius: r, backgroundColor: t.bgElevated, borderWidth: 1, borderColor: t.border, opacity },
+        {
+          width,
+          borderRadius: r,
+          backgroundColor: t.bgElevated,
+          borderWidth: StyleSheet.hairlineWidth * 2,
+          borderColor: t.border,
+          opacity,
+        },
         height != null ? { height } : null,
         style,
       ]}
@@ -389,7 +454,46 @@ export function LoadingView({ message }: { message?: string }) {
   return (
     <View style={{ flex: 1, backgroundColor: t.bg, alignItems: 'center', justifyContent: 'center', gap: spacing.md }}>
       <ActivityIndicator color={t.accent} size="large" />
-      {message ? <AppText variant="caption" color={t.muted}>{message}</AppText> : null}
+      {message ? (
+        <AppText variant="caption" color={t.muted}>
+          {message}
+        </AppText>
+      ) : null}
     </View>
+  );
+}
+
+/** A tappable full-width row inside a Card, with a hairline between rows. */
+export function Row({
+  children,
+  onPress,
+  accessibilityLabel,
+  last = false,
+  style,
+}: {
+  children: React.ReactNode;
+  onPress?: () => void;
+  accessibilityLabel?: string;
+  last?: boolean;
+  style?: StyleProp<ViewStyle>;
+}) {
+  const t = useTheme();
+  const body = (
+    <View style={[{ paddingVertical: spacing.md }, style]}>
+      {children}
+      {last ? null : <Rule style={{ marginTop: spacing.md }} />}
+    </View>
+  );
+  if (!onPress) return body;
+  return (
+    <Pressable
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel}
+      android_ripple={{ color: t.rule }}
+      style={({ pressed }) => ({ opacity: pressed ? 0.7 : 1 })}
+    >
+      {body}
+    </Pressable>
   );
 }

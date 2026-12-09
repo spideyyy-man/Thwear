@@ -1,7 +1,7 @@
 import React from 'react';
 import { Pressable, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { AppText, Card } from './ui';
+import { AppText, Card, Rule } from './ui';
 import { GarmentThumb } from './GarmentThumb';
 import { spacing, useTheme } from '../theme';
 import { garmentLabel } from '../features/garments/display';
@@ -35,29 +35,33 @@ export function OutfitItems({
       accessibilityRole="button"
       accessibilityLabel={label}
       accessibilityState={{ disabled: off }}
-      style={{ width: 40, height: 48, alignItems: 'center', justifyContent: 'center', opacity: off ? 0.25 : 1 }}
+      hitSlop={4}
+      style={{ width: 36, height: 44, alignItems: 'center', justifyContent: 'center', opacity: off ? 0.22 : 1 }}
     >
-      <Ionicons name={icon} size={20} color={t.muted} />
+      <Ionicons name={icon} size={18} color={t.muted} />
     </Pressable>
   );
 
   return (
-    <View style={{ gap: spacing.sm }}>
+    <Card padded={false}>
       {garments.map((g, i) => (
-        <Card key={g.id} style={{ flexDirection: 'row', gap: spacing.sm, alignItems: 'center', padding: spacing.sm }}>
-          <GarmentThumb uri={g.image_path} style={{ width: 52 }} iconSize={20} />
-          <Pressable style={{ flex: 1 }} onPress={onOpen ? () => onOpen(g.id) : undefined}>
-            <AppText variant="body" numberOfLines={1}>{garmentLabel(g)}</AppText>
-            <AppText variant="caption" color={t.muted}>
-              {g.class_id ? prettyName(classById(g.class_id)?.name ?? 'unknown') : 'Uncategorised'}
-              {g.available ? '' : ' · unavailable'}
-            </AppText>
-          </Pressable>
-          {control('chevron-up', `Move ${garmentLabel(g)} up`, () => move(i, -1), i === 0)}
-          {control('chevron-down', `Move ${garmentLabel(g)} down`, () => move(i, 1), i === garments.length - 1)}
-          {control('close', `Remove ${garmentLabel(g)}`, () => onRemove(g.id))}
-        </Card>
+        <View key={g.id}>
+          {i > 0 ? <Rule /> : null}
+          <View style={{ flexDirection: 'row', gap: spacing.sm, alignItems: 'center', paddingVertical: spacing.sm, paddingLeft: spacing.sm, paddingRight: spacing.xs }}>
+            <GarmentThumb uri={g.image_path} style={{ width: 50 }} iconSize={18} />
+            <Pressable style={{ flex: 1, gap: 1 }} onPress={onOpen ? () => onOpen(g.id) : undefined}>
+              <AppText variant="body" numberOfLines={1}>{garmentLabel(g)}</AppText>
+              <AppText variant="caption" color={t.muted} numberOfLines={1}>
+                {g.class_id ? prettyName(classById(g.class_id)?.name ?? 'unknown') : 'Uncategorised'}
+                {g.available ? '' : ' · unavailable'}
+              </AppText>
+            </Pressable>
+            {control('chevron-up', `Move ${garmentLabel(g)} up`, () => move(i, -1), i === 0)}
+            {control('chevron-down', `Move ${garmentLabel(g)} down`, () => move(i, 1), i === garments.length - 1)}
+            {control('close', `Remove ${garmentLabel(g)}`, () => onRemove(g.id))}
+          </View>
+        </View>
       ))}
-    </View>
+    </Card>
   );
 }

@@ -76,10 +76,11 @@ beforeEach(async () => {
   mockPush.mockClear();
 });
 
-test('home: an empty wardrobe shows the guide and ways to start, with no backup nagging', async () => {
+test('home: an empty wardrobe leads with the empty state, not a duplicate guide', async () => {
   await show(<HomeScreen />);
   expect(await screen.findByText('Your wardrobe is empty')).toBeTruthy();
-  expect(screen.getByText('Getting started')).toBeTruthy();
+  expect(screen.getByText('Import photos')).toBeTruthy();
+  expect(screen.queryByText('Getting started')).toBeNull();
   expect(screen.queryByText('Never backed up')).toBeNull();
 });
 

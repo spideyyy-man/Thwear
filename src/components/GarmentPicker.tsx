@@ -2,9 +2,9 @@ import React, { useMemo, useState } from 'react';
 import { FlatList, Modal, Pressable, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { AppText, Button, TextField, useReducedMotion } from './ui';
+import { AppText, Button, Rule, TextField, useReducedMotion } from './ui';
 import { GarmentThumb } from './GarmentThumb';
-import { radius, spacing, useTheme } from '../theme';
+import { numeric, radius, spacing, useTheme } from '../theme';
 import { garmentLabel } from '../features/garments/display';
 import { classById, prettyName } from '../taxonomy/taxonomy';
 import type { Garment } from '../features/garments/types';
@@ -38,11 +38,15 @@ export function GarmentPicker({
   return (
     <Modal visible={visible} animationType={reducedMotion ? 'none' : 'slide'} onRequestClose={onClose}>
       <SafeAreaView style={{ flex: 1, backgroundColor: t.bg }}>
-        <View style={{ padding: spacing.lg, gap: spacing.md }}>
-          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-            <AppText variant="title">{selected.length} in outfit</AppText>
+        <View style={{ padding: spacing.lg, gap: spacing.sm }}>
+          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: spacing.md }}>
+            <AppText variant="title" header style={{ flex: 1 }}>Choose garments</AppText>
             <Button title="Done" onPress={onClose} />
           </View>
+          <AppText variant="caption" color={t.muted} style={numeric}>
+            {selected.length} in outfit
+          </AppText>
+          <Rule />
           <TextField value={q} onChangeText={setQ} placeholder="Search garments" />
         </View>
         <FlatList
@@ -53,9 +57,13 @@ export function GarmentPicker({
           keyboardShouldPersistTaps="handled"
           initialNumToRender={15}
           windowSize={5}
-          columnWrapperStyle={{ gap: spacing.md }}
-          contentContainerStyle={{ padding: spacing.lg, paddingTop: 0, gap: spacing.md }}
-          ListEmptyComponent={<AppText variant="body" color={t.muted}>No garments match.</AppText>}
+          columnWrapperStyle={{ gap: spacing.sm }}
+          contentContainerStyle={{ padding: spacing.lg, paddingTop: 0, gap: spacing.sm }}
+          ListEmptyComponent={
+            <AppText variant="body" color={t.muted}>
+              No garments match.
+            </AppText>
+          }
           renderItem={({ item: g }) => {
             const on = chosen.has(g.id);
             return (
@@ -64,15 +72,31 @@ export function GarmentPicker({
                 accessibilityRole="checkbox"
                 accessibilityState={{ checked: on }}
                 accessibilityLabel={garmentLabel(g)}
-                style={{ width: '31%' }}
+                style={{ width: '31%', gap: spacing.xs }}
               >
-                <GarmentThumb uri={g.image_path} style={{ borderWidth: 2, borderColor: on ? t.accent : t.border }} />
-                {on ? (
-                  <View style={{ position: 'absolute', top: 4, right: 4, backgroundColor: t.accent, borderRadius: radius.pill, padding: 2 }}>
-                    <Ionicons name="checkmark" size={14} color={t.onAccent} />
-                  </View>
-                ) : null}
-                <AppText variant="caption" numberOfLines={1} style={{ marginTop: 4 }}>{garmentLabel(g)}</AppText>
+                <View style={{ borderWidth: 1, borderColor: on ? t.accent : t.border, borderRadius: radius.md, overflow: 'hidden' }}>
+                  <GarmentThumb uri={g.image_path} style={{ borderRadius: 0 }} />
+                  {on ? (
+                    <View
+                      style={{
+                        position: 'absolute',
+                        top: 4,
+                        right: 4,
+                        backgroundColor: t.accent,
+                        borderRadius: radius.pill,
+                        width: 22,
+                        height: 22,
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                      }}
+                    >
+                      <Ionicons name="checkmark" size={14} color={t.onAccent} />
+                    </View>
+                  ) : null}
+                </View>
+                <AppText variant="caption" numberOfLines={1} color={on ? t.text : t.muted}>
+                  {garmentLabel(g)}
+                </AppText>
               </Pressable>
             );
           }}

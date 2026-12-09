@@ -4,7 +4,7 @@ import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useDb } from '../../src/providers/DatabaseProvider';
-import { AppText, Button, Chip, EmptyState, LoadingView, Screen, TextField } from '../../src/components/ui';
+import { AppText, Button, Chip, EmptyState, LoadingView, Rule, Screen, SectionHeader, TextField } from '../../src/components/ui';
 import { ClassPicker } from '../../src/components/ClassPicker';
 import { ColorPicker } from '../../src/components/ColorPicker';
 import { GarmentThumb } from '../../src/components/GarmentThumb';
@@ -12,11 +12,12 @@ import { CropModal } from '../../src/components/CropModal';
 import { Suggestions } from '../../src/components/Suggestions';
 import { useUndo } from '../../src/components/Undo';
 import { LoadError, confirmDestructive, useAction, useLoad, useUnsavedGuard } from '../../src/components/screen-helpers';
-import { radius, spacing, useTheme } from '../../src/theme';
+import { numeric, radius, spacing, useTheme } from '../../src/theme';
 import { newId, nowIso } from '../../src/services/ids';
 import { ImageService } from '../../src/services/images';
 import { garmentLabel } from '../../src/features/garments/display';
 import { garmentEditChanges, garmentEditForm, validateGarmentEdit, type GarmentEditForm } from '../../src/features/garments/edit';
+import { formatIsoDate, formatMoney } from '../../src/features/garments/money';
 import { snapshotGarments } from '../../src/features/undo/snapshot';
 import { classById, prettyName } from '../../src/taxonomy/taxonomy';
 
@@ -60,12 +61,12 @@ export default function GarmentDetailScreen() {
   const set = (patch: Partial<GarmentEditForm>) => setForm((v) => (v ? { ...v, ...patch } : v));
 
   function save() {
-    if (!changes) return;
+    if (!changes || !form) return;
     if (!dirty) {
       setForm(null);
       return;
     }
-    const check = validateGarmentEdit(changes);
+    const check = validateGarmentEdit(changes, form);
     if (!check.ok) {
       Alert.alert('Almost there', check.errors.join('\n'));
       return;
@@ -135,9 +136,25 @@ export default function GarmentDetailScreen() {
       }, 'Could not delete'),
     );
 
+  // A hairline frame keeps the photograph reading as a plate on the page rather than a floating blob.
   const photo = (
-    <GarmentThumb uri={g.image_path} full fit="contain" iconSize={48} label={`Photo of ${garmentLabel(g)}`} style={{ aspectRatio: 3 / 4, borderRadius: radius.lg }} />
+    <View style={{ borderWidth: 1, borderColor: t.border, borderRadius: radius.lg, overflow: 'hidden' }}>
+      <GarmentThumb uri={g.image_path} full fit="contain" iconSize={48} label={`Photo of ${garmentLabel(g)}`} style={{ aspectRatio: 3 / 4, borderRadius: 0 }} />
+    </View>
   );
+
+  /** Create an editable copy of this garment and open it. Shares the photo; nothing is copied on disk. */
+  const duplicate = () =>
+    void run(async () => {
+      const id2 = newId();
+      const created = await garments.duplicate(id, id2, nowIso());
+      if (!created) {
+        Alert.alert('Could not duplicate', 'This garment no longer exists.');
+        return;
+      }
+      allowLeave();
+      router.push(`/garment/${created}`);
+    }, 'Could not duplicate');
 
   if (!form) {
     const status = g.in_laundry ? 'laundry' : g.available ? 'available' : 'unavailable';
@@ -145,58 +162,85 @@ export default function GarmentDetailScreen() {
       void change(() => (next === 'laundry' ? garments.setLaundryMany([id], nowIso()) : garments.setAvailable(id, next === 'available', nowIso())));
     const category = g.class_id ? prettyName(classById(g.class_id)?.name ?? 'unknown') : 'Uncategorised';
     const details: [string, string | null | undefined][] = [
-      ['Colour', g.color], ['Brand', attrs.brand], ['Material', attrs.material], ['Season', attrs.season], ['Notes', g.notes],
+      ['Colour', g.color], ['Brand', attrs.brand], ['Material', attrs.material], ['Season', attrs.season],
+      ['Bought', formatIsoDate(g.purchase_date)],
+      ['Price', formatMoney(g.purchase_price_cents, g.purchase_currency)],
+      ['Notes', g.notes],
       ['Worn', `${data.wears} time${data.wears === 1 ? '' : 's'}`],
       ['Added', new Date(g.created_at).toLocaleDateString()],
       ['Updated', new Date(g.updated_at).toLocaleDateString()],
-    ];
+    ].filter(([, v]) => v) as [string, string][];
     return (
       <Screen scroll>
         {photo}
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.md }}>
-          <View style={{ flex: 1, gap: spacing.xs }}>
-            <AppText variant="eyebrow" color={t.muted}>{category}</AppText>
-            <AppText variant="title">{garmentLabel(g)}</AppText>
+
+        <View style={{ gap: spacing.md }}>
+          <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: spacing.md }}>
+            <View style={{ flex: 1, gap: spacing.xxs }}>
+              <AppText variant="eyebrow" color={t.muted}>{category}</AppText>
+              <AppText variant="title" header>{garmentLabel(g)}</AppText>
+            </View>
+            <Pressable
+              onPress={() => void change(() => garments.setFavorite(id, !g.favorite, nowIso()))}
+              accessibilityRole="button"
+              accessibilityLabel={g.favorite ? 'Remove from favourites' : 'Add to favourites'}
+              accessibilityState={{ selected: !!g.favorite }}
+              hitSlop={8}
+              style={{ width: 48, height: 48, alignItems: 'center', justifyContent: 'center', marginRight: -spacing.sm }}
+            >
+              <Ionicons name={g.favorite ? 'heart' : 'heart-outline'} size={25} color={t.accent} />
+            </Pressable>
           </View>
-          <Pressable
-            onPress={() => void change(() => garments.setFavorite(id, !g.favorite, nowIso()))}
-            accessibilityRole="button"
-            accessibilityLabel={g.favorite ? 'Remove from favourites' : 'Add to favourites'}
-            accessibilityState={{ selected: !!g.favorite }}
-            style={{ width: 48, height: 48, alignItems: 'center', justifyContent: 'center' }}
-          >
-            <Ionicons name={g.favorite ? 'heart' : 'heart-outline'} size={26} color={t.accent} />
-          </Pressable>
+          <Rule />
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm }}>
+            <Chip label="Available" selected={status === 'available'} onPress={() => setStatus('available')} />
+            <Chip label="In laundry" selected={status === 'laundry'} onPress={() => setStatus('laundry')} />
+            <Chip label="Unavailable" selected={status === 'unavailable'} onPress={() => setStatus('unavailable')} />
+          </View>
         </View>
-        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.md }}>
-          <Chip label="Available" selected={status === 'available'} onPress={() => setStatus('available')} />
-          <Chip label="In laundry" selected={status === 'laundry'} onPress={() => setStatus('laundry')} />
-          <Chip label="Unavailable" selected={status === 'unavailable'} onPress={() => setStatus('unavailable')} />
-        </View>
+
         <View>
-          {details.filter(([, v]) => v).map(([label, v]) => (
-            <View key={label} style={{ flexDirection: 'row', gap: spacing.lg, paddingVertical: spacing.md, borderTopWidth: 1, borderTopColor: t.border }}>
-              <AppText variant="eyebrow" color={t.muted} style={{ width: 84, paddingTop: 3 }}>{label}</AppText>
-              <AppText variant="body" style={{ flex: 1 }}>{v}</AppText>
+          {details.map(([label, value], i) => (
+            <View key={label}>
+              {i > 0 ? <Rule /> : null}
+              <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: spacing.lg, paddingVertical: spacing.md }}>
+                <AppText variant="caption" color={t.muted} style={{ width: 84 }}>{label}</AppText>
+                <AppText variant="body" style={[numeric, { flex: 1 }]}>{value}</AppText>
+              </View>
             </View>
           ))}
         </View>
-        <Button title="Edit" onPress={() => setForm(initial)} />
-        <Button title="Delete garment" variant="ghost" onPress={remove} disabled={busy} />
+
+        <View style={{ gap: spacing.sm }}>
+          <Button title="Edit" onPress={() => setForm(initial)} />
+          <Button title="Duplicate garment" variant="secondary" onPress={duplicate} disabled={busy} />
+          <Button title="Delete garment" variant="ghost" onPress={remove} disabled={busy} />
+        </View>
       </Screen>
     );
   }
 
+  const section = (title: string, children: React.ReactNode) => (
+    <View style={{ gap: spacing.md }}>
+      <SectionHeader title={title} />
+      <Rule />
+      <View style={{ gap: spacing.lg }}>{children}</View>
+    </View>
+  );
+
   return (
     <Screen scroll>
       {photo}
-      <View style={{ flexDirection: 'row', gap: spacing.sm }}>
-        <Button title="Library" variant="secondary" disabled={busy} onPress={() => void replacePhoto('library')} style={{ flex: 1 }} />
-        <Button title="Camera" variant="secondary" disabled={busy} onPress={() => void replacePhoto('camera')} style={{ flex: 1 }} />
-      </View>
-      <View style={{ flexDirection: 'row', gap: spacing.sm }}>
-        <Button title="Rotate" variant="secondary" disabled={busy || !g.image_path} onPress={() => void rotate()} style={{ flex: 1 }} />
-        <Button title="Crop" variant="secondary" disabled={busy || !g.image_path} onPress={() => setCropping(true)} style={{ flex: 1 }} />
+
+      <View style={{ gap: spacing.sm }}>
+        <View style={{ flexDirection: 'row', gap: spacing.sm }}>
+          <Button title="Library" variant="secondary" disabled={busy} onPress={() => void replacePhoto('library')} style={{ flex: 1 }} />
+          <Button title="Camera" variant="secondary" disabled={busy} onPress={() => void replacePhoto('camera')} style={{ flex: 1 }} />
+        </View>
+        <View style={{ flexDirection: 'row', gap: spacing.sm }}>
+          <Button title="Rotate" variant="secondary" disabled={busy || !g.image_path} onPress={() => void rotate()} style={{ flex: 1 }} />
+          <Button title="Crop" variant="secondary" disabled={busy || !g.image_path} onPress={() => setCropping(true)} style={{ flex: 1 }} />
+        </View>
       </View>
       {g.image_path ? (
         <CropModal
@@ -207,25 +251,78 @@ export default function GarmentDetailScreen() {
         />
       ) : null}
 
-      <Field label="Category"><ClassPicker value={form.classId} onChange={(classId) => set({ classId })} /></Field>
-      <Field label="Colour">
-        <ColorPicker value={form.color} onChange={(color) => set({ color })} />
-        <TextField value={form.color} onChangeText={(color) => set({ color })} placeholder="Or type a custom colour" />
-      </Field>
-      <Field label="Name"><TextField label="Name" value={form.name} onChangeText={(name) => set({ name })} placeholder="Optional" /></Field>
-      <Field label="Brand">
-        <TextField label="Brand" value={form.brand} onChangeText={(brand) => set({ brand })} placeholder="Optional" />
-        <Suggestions value={form.brand} options={data.brands} onPick={(brand) => set({ brand })} />
-      </Field>
-      <Field label="Material">
-        <TextField label="Material" value={form.material} onChangeText={(material) => set({ material })} placeholder="Optional" />
-        <Suggestions value={form.material} options={data.materials} onPick={(material) => set({ material })} />
-      </Field>
-      <Field label="Season"><TextField label="Season" value={form.season} onChangeText={(season) => set({ season })} placeholder="Optional" /></Field>
-      <Field label="Notes"><TextField label="Notes" value={form.notes} onChangeText={(notes) => set({ notes })} multiline placeholder="Optional" /></Field>
+      {section(
+        'Garment',
+        <>
+          <Field label="Category"><ClassPicker value={form.classId} onChange={(classId) => set({ classId })} /></Field>
+          <Field label="Colour">
+            <ColorPicker value={form.color} onChange={(color) => set({ color })} />
+            <TextField value={form.color} onChangeText={(color) => set({ color })} placeholder="Or type a custom colour" />
+          </Field>
+          <Field label="Name"><TextField label="Name" value={form.name} onChangeText={(name) => set({ name })} placeholder="Optional" /></Field>
+        </>,
+      )}
 
-      <Button title="Save changes" onPress={save} loading={busy} />
-      <Button title="Cancel" variant="ghost" onPress={() => setForm(null)} />
+      {section(
+        'Fabric and fit',
+        <>
+          <Field label="Brand">
+            <TextField label="Brand" value={form.brand} onChangeText={(brand) => set({ brand })} placeholder="Optional" />
+            <Suggestions value={form.brand} options={data.brands} onPick={(brand) => set({ brand })} />
+          </Field>
+          <Field label="Material">
+            <TextField label="Material" value={form.material} onChangeText={(material) => set({ material })} placeholder="Optional" />
+            <Suggestions value={form.material} options={data.materials} onPick={(material) => set({ material })} />
+          </Field>
+          <Field label="Season"><TextField label="Season" value={form.season} onChangeText={(season) => set({ season })} placeholder="Optional" /></Field>
+        </>,
+      )}
+
+      {section(
+        'Purchase',
+        <>
+          <Field label="Purchase date">
+            <TextField
+              label="Purchase date"
+              value={form.purchaseDate}
+              onChangeText={(purchaseDate) => set({ purchaseDate })}
+              placeholder="YYYY-MM-DD"
+              keyboardType="numbers-and-punctuation"
+              autoCapitalize="none"
+            />
+          </Field>
+          <View style={{ flexDirection: 'row', gap: spacing.sm }}>
+            <View style={{ flex: 2, gap: spacing.sm }}>
+              <AppText variant="label" color={t.muted}>Price paid</AppText>
+              <TextField
+                label="Price paid"
+                value={form.purchasePrice}
+                onChangeText={(purchasePrice) => set({ purchasePrice })}
+                placeholder="49.99"
+                keyboardType="decimal-pad"
+              />
+            </View>
+            <View style={{ flex: 1, gap: spacing.sm }}>
+              <AppText variant="label" color={t.muted}>Currency</AppText>
+              <TextField
+                label="Currency"
+                value={form.currency}
+                onChangeText={(currency) => set({ currency })}
+                placeholder="USD"
+                autoCapitalize="characters"
+                maxLength={3}
+              />
+            </View>
+          </View>
+        </>,
+      )}
+
+      {section('Notes', <TextField label="Notes" value={form.notes} onChangeText={(notes) => set({ notes })} multiline placeholder="Optional" />)}
+
+      <View style={{ gap: spacing.sm, marginTop: spacing.sm }}>
+        <Button title="Save changes" onPress={save} loading={busy} />
+        <Button title="Cancel" variant="ghost" onPress={() => setForm(null)} />
+      </View>
     </Screen>
   );
 }
@@ -234,7 +331,7 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
   const t = useTheme();
   return (
     <View style={{ gap: spacing.sm }}>
-      <AppText variant="eyebrow" color={t.muted}>{label}</AppText>
+      <AppText variant="label" color={t.muted}>{label}</AppText>
       {children}
     </View>
   );
