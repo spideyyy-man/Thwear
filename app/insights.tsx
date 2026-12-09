@@ -2,12 +2,13 @@ import React, { useCallback } from 'react';
 import { Pressable, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useDb } from '../src/providers/DatabaseProvider';
-import { AppText, Button, Card, EmptyState, LoadingView, Screen, SectionHeader, StatTile } from '../src/components/ui';
+import { AppText, Button, Card, EmptyState, LoadingView, Rule, Screen, SectionHeader, StatTile } from '../src/components/ui';
 import { GarmentThumb } from '../src/components/GarmentThumb';
 import { LoadError, useLoad } from '../src/components/screen-helpers';
-import { spacing, useTheme } from '../src/theme';
+import { numeric, spacing, useTheme } from '../src/theme';
 import { loadInsights } from '../src/features/insights/repository';
 import { garmentLabel } from '../src/features/garments/display';
+import { formatMoney } from '../src/features/garments/money';
 import { formatDay } from '../src/features/planner/dates';
 import { prettyName } from '../src/taxonomy/taxonomy';
 import type { Garment } from '../src/features/garments/types';
@@ -39,15 +40,19 @@ export default function InsightsScreen() {
   }
 
   const list = (title: string, items: (Garment & { wears?: number })[], empty: string) => (
-    <Card style={{ gap: spacing.sm }}>
+    <Card style={{ paddingVertical: spacing.lg }}>
       <SectionHeader title={title} />
-      {items.length === 0 ? <AppText variant="body" color={t.muted}>{empty}</AppText> : null}
-      {items.map((g) => (
-        <Pressable key={g.id} onPress={() => router.push(`/garment/${g.id}`)} accessibilityRole="button" style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.md }}>
-          <GarmentThumb uri={g.image_path} style={{ width: 48 }} iconSize={18} />
-          <AppText variant="body" numberOfLines={1} style={{ flex: 1 }}>{garmentLabel(g)}</AppText>
-          {g.wears != null ? <AppText variant="label" color={t.muted}>{g.wears}×</AppText> : null}
-        </Pressable>
+      <Rule style={{ marginTop: spacing.sm }} />
+      {items.length === 0 ? <AppText variant="body" color={t.muted} style={{ marginTop: spacing.sm }}>{empty}</AppText> : null}
+      {items.map((g, i) => (
+        <React.Fragment key={g.id}>
+          {i > 0 ? <Rule /> : null}
+          <Pressable onPress={() => router.push(`/garment/${g.id}`)} accessibilityRole="button" style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.md, paddingVertical: spacing.sm }}>
+            <GarmentThumb uri={g.image_path} style={{ width: 46 }} iconSize={18} />
+            <AppText variant="body" numberOfLines={1} style={{ flex: 1 }}>{garmentLabel(g)}</AppText>
+            {g.wears != null ? <AppText variant="label" color={t.muted} style={numeric}>{g.wears}×</AppText> : null}
+          </Pressable>
+        </React.Fragment>
       ))}
     </Card>
   );
@@ -55,17 +60,18 @@ export default function InsightsScreen() {
   const bars = (title: string, rows: { label: string; n: number }[]) => {
     const max = Math.max(1, ...rows.map((r) => r.n));
     return (
-      <Card style={{ gap: spacing.sm }}>
+      <Card style={{ paddingVertical: spacing.lg }}>
         <SectionHeader title={title} />
-        {rows.length === 0 ? <AppText variant="body" color={t.muted}>Nothing recorded yet.</AppText> : null}
+        <Rule style={{ marginTop: spacing.sm }} />
+        {rows.length === 0 ? <AppText variant="body" color={t.muted} style={{ marginTop: spacing.sm }}>Nothing recorded yet.</AppText> : null}
         {rows.map((r) => (
-          <View key={r.label} accessible accessibilityLabel={`${r.label}: ${r.n}`} style={{ gap: 4 }}>
-            <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
-              <AppText variant="body">{r.label}</AppText>
-              <AppText variant="label" color={t.muted}>{r.n}</AppText>
+          <View key={r.label} accessible accessibilityLabel={`${r.label}: ${r.n}`} style={{ gap: spacing.xs, marginTop: spacing.md }}>
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: spacing.md }}>
+              <AppText variant="body" style={{ flex: 1 }} numberOfLines={1}>{r.label}</AppText>
+              <AppText variant="label" color={t.muted} style={numeric}>{r.n}</AppText>
             </View>
-            <View style={{ height: 6, borderRadius: 3, backgroundColor: t.bgElevated, overflow: 'hidden' }}>
-              <View style={{ height: 6, backgroundColor: t.accent, width: `${(r.n / max) * 100}%` }} />
+            <View style={{ height: 5, borderRadius: 1, backgroundColor: t.bgElevated, overflow: 'hidden' }}>
+              <View style={{ height: 5, backgroundColor: t.accent, width: `${(r.n / max) * 100}%` }} />
             </View>
           </View>
         ))}
@@ -76,6 +82,9 @@ export default function InsightsScreen() {
   const noWear = 'Mark an outfit as worn on the Plan tab to see this.';
   return (
     <Screen scroll>
+      <View style={{ gap: spacing.sm }}>
+        <AppText variant="lede" color={t.muted}>What you own, and what you actually wear.</AppText>
+      </View>
       <View style={{ flexDirection: 'row', gap: spacing.md }}>
         <StatTile value={stats.garments} label="Garments" />
         <StatTile value={stats.available} label="Available" />
@@ -87,11 +96,59 @@ export default function InsightsScreen() {
       {list('Most worn', stats.mostWorn, noWear)}
       {list('Least worn', stats.leastWorn, noWear)}
       {list(`Never worn · ${stats.neverWorn}`, stats.neverWornSample, 'Everything has been worn at least once.')}
-      <Card style={{ gap: spacing.sm }}>
+      {stats.costPerWear.length > 0 ? (
+        <Card style={{ paddingVertical: spacing.lg }}>
+          <SectionHeader title="Cost per wear" />
+          <AppText variant="caption" color={t.muted} style={{ marginTop: spacing.xs }}>What each garment works out to for every time you have worn it.</AppText>
+          <Rule style={{ marginTop: spacing.sm }} />
+          {stats.costPerWear.map((g, i) => (
+            <React.Fragment key={g.id}>
+              {i > 0 ? <Rule /> : null}
+              <Pressable
+                onPress={() => router.push(`/garment/${g.id}`)}
+                accessibilityRole="button"
+                accessibilityLabel={`${garmentLabel(g)}: ${formatMoney(g.perWearCents, g.purchase_currency)} each time, worn ${g.wears} times`}
+                style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.md, paddingVertical: spacing.sm }}
+              >
+                <GarmentThumb uri={g.image_path} style={{ width: 46 }} iconSize={18} />
+                <View style={{ flex: 1, gap: 1 }}>
+                  <AppText variant="body" numberOfLines={1}>{garmentLabel(g)}</AppText>
+                  <AppText variant="caption" color={t.muted} style={numeric}>{g.wears}× worn</AppText>
+                </View>
+                <AppText variant="label" style={numeric}>{formatMoney(g.perWearCents, g.purchase_currency)}</AppText>
+              </Pressable>
+            </React.Fragment>
+          ))}
+        </Card>
+      ) : null}
+      {stats.spend.length > 0 ? (
+        <Card style={{ paddingVertical: spacing.lg }}>
+          <SectionHeader title="Closet value" />
+          <Rule style={{ marginTop: spacing.sm }} />
+          {stats.spend.map((s) => (
+            <View key={s.currency || 'none'} style={{ gap: spacing.xxs, marginTop: spacing.md }}>
+              <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: spacing.md }}>
+                <AppText variant="caption" color={t.muted}>{s.currency || 'No currency'}</AppText>
+                <AppText variant="heading" style={numeric}>{formatMoney(s.spentCents, s.currency || null)}</AppText>
+              </View>
+              <AppText variant="caption" color={t.muted}>
+                {s.neverWornCount > 0
+                  ? `${formatMoney(s.unusedCents, s.currency || null)} unworn across ${s.neverWornCount} garment${s.neverWornCount === 1 ? '' : 's'}`
+                  : 'Every priced garment has been worn.'}
+              </AppText>
+            </View>
+          ))}
+        </Card>
+      ) : null}
+      <Card style={{ paddingVertical: spacing.lg }}>
         <SectionHeader title="Recently worn" />
-        {history.length === 0 ? <AppText variant="body" color={t.muted}>{noWear}</AppText> : null}
-        {history.map((w) => (
-          <AppText key={w.id} variant="body">{formatDay(w.date)} · {w.outfit_name}</AppText>
+        <Rule style={{ marginTop: spacing.sm }} />
+        {history.length === 0 ? <AppText variant="body" color={t.muted} style={{ marginTop: spacing.sm }}>{noWear}</AppText> : null}
+        {history.map((w, i) => (
+          <React.Fragment key={w.id}>
+            {i > 0 ? <Rule /> : null}
+            <AppText variant="body" style={{ marginTop: spacing.sm, ...numeric }}>{formatDay(w.date)} · {w.outfit_name}</AppText>
+          </React.Fragment>
         ))}
       </Card>
       {bars('Categories', categories.map((c) => ({ label: prettyName(c.parent_category ?? 'uncategorised'), n: c.n })))}

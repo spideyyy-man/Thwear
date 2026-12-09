@@ -8,7 +8,7 @@ import { GarmentRepository } from '../src/features/garments/repository';
 import { OutfitRepository } from '../src/features/outfits/repository';
 import { IngestionRepository } from '../src/features/ingestion/repository';
 import { PreferencesRepository } from '../src/features/preferences/repository';
-import { PlannerRepository } from '../src/features/planner/repository';
+import { PlannerRepository, WearConflictError } from '../src/features/planner/repository';
 import { addDays, fromDateKey, toDateKey, weekOf } from '../src/features/planner/dates';
 import { loadInsights } from '../src/features/insights/repository';
 import { createBackup, inspectBackup, restoreBackup, BACKUP_TABLES, type BackupFiles } from '../src/features/backup/backup';
@@ -17,7 +17,7 @@ import { rebaseImagePaths, unusedRestoreDirs } from '../src/features/backup/path
 import { NO_TRIM, cropRect, trimBy } from '../src/features/garments/crop';
 import { randomBytes } from 'node:crypto';
 import { mergeBackup } from '../src/features/backup/backup';
-import { ZipWriter, readZipEntry } from '../src/features/backup/zip';
+import { ZipWriter, readZipEntry, readZipEntries } from '../src/features/backup/zip';
 import { decryptingReader, encryptingWriter, isEncrypted } from '../src/features/backup/crypto';
 import { backupStatus } from '../src/features/backup/reminder';
 import { CollectionRepository } from '../src/features/collections/repository';
@@ -179,6 +179,24 @@ async function main() {
     assert.equal((await c.planner.history())[0]?.outfit_name, 'Office');
   });
 
+  await check('wear: a different outfit cannot overwrite a recorded day without consent', async () => {
+    const c = await freshDb();
+    for (const id of ['a', 'b']) await garment(c, id);
+    await outfit(c, 'o1', ['a', 'b']);
+    await outfit(c, 'o2', ['a', 'b']);
+    await c.planner.markWorn('2026-03-01', 'o1', 'keep me', NOW);
+    await assert.rejects(c.planner.markWorn('2026-03-01', 'o2', null, NOW), WearConflictError);
+    const [kept] = await c.planner.history();
+    assert.deepEqual([kept?.outfit_id, kept?.note], ['o1', 'keep me'], 'the earlier record is untouched');
+    await c.planner.markWorn('2026-03-01', 'o1', 'keep me ', NOW); // repeat tap is a no-op
+    assert.equal((await c.planner.history()).length, 1);
+    // Changing just the note on the same outfit is refused too.
+    await assert.rejects(c.planner.markWorn('2026-03-01', 'o1', 'different', NOW), WearConflictError);
+    await c.planner.markWorn('2026-03-01', 'o2', 'changed', NOW, { replace: true });
+    const [replaced] = await c.planner.history();
+    assert.deepEqual([replaced?.outfit_id, replaced?.note], ['o2', 'changed']);
+  });
+
   await check('insights: empty wardrobe is all zeros', async () => {
     const c = await freshDb();
     const i = await loadInsights(c.db);
@@ -200,6 +218,28 @@ async function main() {
     assert.equal(i.leastWorn[0]?.wears, 1);
     assert.deepEqual(i.neverWornSample.map((g) => g.id), ['e']);
     assert.deepEqual(i.colors.map((x) => x.n), [3, 1], 'colour case and spaces are merged');
+  });
+
+  await check('insights: cost per wear and unused value come straight from purchase prices', async () => {
+    const c = await freshDb();
+    await garment(c, 'a', { purchase_price_cents: 10_000, purchase_currency: 'USD' });
+    await garment(c, 'b', { purchase_price_cents: 5_000, purchase_currency: 'USD' });
+    await garment(c, 'c', { purchase_price_cents: 3_000, purchase_currency: 'EUR' });
+    await garment(c, 'd'); // no price
+    await outfit(c, 'o1', ['a', 'b']);
+    await c.planner.markWorn('2026-03-01', 'o1', null, NOW);
+    await c.planner.markWorn('2026-03-02', 'o1', null, NOW);
+    const i = await loadInsights(c.db);
+    assert.deepEqual(
+      i.spend.map((s) => [s.currency, s.priced, s.spentCents, s.neverWornCount, s.unusedCents]),
+      [['USD', 2, 15_000, 0, 0], ['EUR', 1, 3_000, 1, 3_000]],
+      'currencies are reported separately, never summed',
+    );
+    assert.deepEqual(
+      i.costPerWear.map((g) => [g.id, g.wears, g.perWearCents]),
+      [['a', 2, 5_000], ['b', 2, 2_500]],
+      'worst value first; unpriced and unworn garments are left out',
+    );
   });
 
   await check('outfits: selection order, reorder, add, duplicate', async () => {
@@ -262,12 +302,21 @@ async function main() {
     assert.equal((await c.garments.removeWithImage('a')).orphanImagePath, '/p/newer.jpg');
   });
 
-  await check('closet: colour and brand filters combine; brand is searchable', async () => {
+  await check('closet: colour, brand, material and season filters combine; brand is searchable', async () => {
     const { c } = await seeded();
     assert.equal((await c.garments.query({ color: 'navy', brand: 'uniqlo' })).length, 1);
     assert.equal((await c.garments.query({ color: 'Red', brand: 'uniqlo' })).length, 0);
     assert.equal((await c.garments.query({ search: 'uniq' })).length, 1);
-    assert.deepEqual(await c.garments.filterOptions(), { colors: ['Navy'], brands: ['Uniqlo'], materials: [] });
+    await c.garments.setAttributes('a', { material: 'Cotton' });
+    assert.equal((await c.garments.query({ material: 'cotton' })).length, 1);
+    assert.equal((await c.garments.query({ material: 'Wool' })).length, 0);
+    assert.equal((await c.garments.query({ season: 'summer' })).length, 1);
+    assert.equal((await c.garments.query({ season: 'Winter' })).length, 0);
+    assert.equal((await c.garments.query({ color: 'Navy', brand: 'uniqlo', material: 'cotton', season: 'Summer' })).length, 1);
+    assert.equal((await c.garments.query({ material: 'cotton', season: 'Winter' })).length, 0);
+    assert.deepEqual(await c.garments.filterOptions(), {
+      colors: ['Navy'], brands: ['Uniqlo'], materials: ['Cotton'], seasons: ['Summer'],
+    });
   });
 
   await check('paths: a moved documents folder is re-pointed once', async () => {
@@ -295,6 +344,20 @@ async function main() {
     assert.deepEqual([...other.map.get(path)!], [4, 5, 6, 7]);
   });
 
+  await check('backup: purchase details survive a round trip into a fresh install', async () => {
+    const { c, mem } = await seeded();
+    await c.garments.update('a', { purchase_date: '2025-11-02', purchase_price_cents: 12_345, purchase_currency: 'GBP' }, NOW);
+    const { bytes } = await backupOf(c, mem.files);
+    const target = await freshDb();
+    const other = memoryFiles();
+    await restoreBackup(target.db, other.files, reader(bytes), '/other/wardrobe/', '1');
+    const back = await target.garments.getById('a');
+    assert.deepEqual(
+      [back?.purchase_date, back?.purchase_price_cents, back?.purchase_currency],
+      ['2025-11-02', 12_345, 'GBP'],
+    );
+  });
+
   await check('backup: restoring replaces current data and removes the old photos', async () => {
     const { c, mem } = await seeded();
     const { bytes } = await backupOf(c, mem.files);
@@ -316,11 +379,23 @@ async function main() {
     await assert.rejects(inspectBackup(reader(bytes.subarray(0, bytes.length - 40))), /not a complete/);
     await assert.rejects(inspectBackup(reader(new TextEncoder().encode('hello'))), /not a complete/);
     await assert.rejects(inspectBackup(reader(new Uint8Array())), /not a complete/);
-    const newer = Buffer.from(bytes);
-    const at = newer.indexOf(`"schemaVersion":${MIGRATIONS.length}`);
-    assert.ok(at > 0);
-    newer.write('9', at + '"schemaVersion":'.length);
-    await assert.rejects(inspectBackup(reader(newer)), /checksum|newer/);
+
+    // Rebuild the same archive with only the manifest version bumped: valid structure, newer schema.
+    const entries = await readZipEntries(reader(bytes));
+    const bumped = memoryZip();
+    const writer = new ZipWriter(bumped.writer);
+    for (const e of entries.values()) {
+      const data = await readZipEntry(reader(bytes), e);
+      if (e.name === 'manifest.json') {
+        const manifest = JSON.parse(new TextDecoder().decode(data)) as { schemaVersion: number };
+        manifest.schemaVersion = MIGRATIONS.length + 1;
+        await writer.add(e.name, new TextEncoder().encode(JSON.stringify(manifest)));
+      } else {
+        await writer.add(e.name, data);
+      }
+    }
+    await writer.finish();
+    await assert.rejects(inspectBackup(reader(bumped.bytes())), /newer/);
   });
 
   await check('backup: a failed restore leaves data and photos exactly as before', async () => {
@@ -358,10 +433,17 @@ async function main() {
     let day = '2023-01-01';
     for (let i = 0; i < 1095; i++, day = addDays(day, 1)) await c.planner.markWorn(day, 'o' + (i % 400), null, NOW);
     const timed = async (label: string, fn: () => Promise<unknown>) => {
-      const t = performance.now();
+      // One warm-up (JIT, statement cache), then the median of three samples: a machine-wide stall
+      // from an unrelated process should not fail a check that the operation itself is fast.
       await fn();
-      const ms = performance.now() - t;
-      console.log(`      ${label}: ${ms.toFixed(0)} ms`);
+      const samples: number[] = [];
+      for (let i = 0; i < 3; i++) {
+        const t = performance.now();
+        await fn();
+        samples.push(performance.now() - t);
+      }
+      const ms = samples.sort((a, b) => a - b)[1]!;
+      console.log(`      ${label}: ${ms.toFixed(0)} ms (of ${samples.map((s) => s.toFixed(0)).join('/')})`);
       assert.ok(ms < 1000, `${label} took ${ms.toFixed(0)} ms`);
     };
     await timed('closet query', () => c.garments.query({ search: 'g1', limit: -1 }));
@@ -518,6 +600,7 @@ async function main() {
     const first = (await source.c.outfits.list())[0]!.id;
     await collections.setMember(await collections.create('c1', 'Work', NOW), first, true);
     await source.c.planner.markWorn('2026-06-01', first, 'from backup', NOW);
+    await source.c.garments.update('b', { purchase_price_cents: 9_900, purchase_currency: 'USD' }, NOW);
     const { bytes } = await backupOf(source.c, source.mem.files);
 
     const target = await freshDb();
@@ -528,6 +611,7 @@ async function main() {
     const added = await mergeBackup(target.db, files.files, reader(bytes), ROOT, '1');
     assert.equal((await target.garments.getById('a'))?.name, 'mine');
     assert.ok(await target.garments.getById('only-here'));
+    assert.equal((await target.garments.getById('b'))?.purchase_price_cents, 9_900, 'purchase fields merge with the garment');
     assert.equal(added.garments, (await source.c.garments.count()) - 1);
     assert.equal(added.outfits, await source.c.outfits.count());
     assert.equal((await new CollectionRepository(target.db).list()).length, 1);

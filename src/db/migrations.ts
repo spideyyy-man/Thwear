@@ -194,6 +194,19 @@ export const MIGRATIONS: Migration[] = [
       );
     `,
   },
+  {
+    version: 9,
+    name: 'garment_purchase',
+    // When and for how much a garment was bought, for cost-per-wear. All additive and nullable, so
+    // every existing garment stays valid with the fields unset. The price is stored in minor units
+    // (cents) as an integer so money is never a float. The whole block and the version bump commit
+    // in one transaction, so it is effectively run once.
+    up: `
+      ALTER TABLE garments ADD COLUMN purchase_date TEXT;
+      ALTER TABLE garments ADD COLUMN purchase_price_cents INTEGER;
+      ALTER TABLE garments ADD COLUMN purchase_currency TEXT;
+    `,
+  },
 ];
 
 /** Apply pending migrations. Returns the resulting schema version. */

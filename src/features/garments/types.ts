@@ -12,6 +12,12 @@ export interface Garment {
   available: number; // 1 | 0
   favorite: number; // 1 | 0
   in_laundry: number; // 1 | 0; always unavailable while 1
+  /** Local calendar day the garment was bought, 'YYYY-MM-DD'; null when unknown. */
+  purchase_date: string | null;
+  /** Purchase price in minor units (cents); null when unknown. */
+  purchase_price_cents: number | null;
+  /** ISO 4217 code the price is in, e.g. 'USD'; null when unknown. */
+  purchase_currency: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -26,6 +32,9 @@ export interface NewGarment {
   ingestion_id?: string | null;
   bytes?: number | null;
   available?: number;
+  purchase_date?: string | null;
+  purchase_price_cents?: number | null;
+  purchase_currency?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -38,6 +47,9 @@ export interface GarmentUpdate {
   image_path?: string | null;
   available?: number;
   in_laundry?: number;
+  purchase_date?: string | null;
+  purchase_price_cents?: number | null;
+  purchase_currency?: string | null;
 }
 
 export interface MacroCount {
@@ -57,9 +69,11 @@ export interface GarmentQuery {
   availableOnly?: boolean;
   favoritesOnly?: boolean;
   laundryOnly?: boolean;
-  /** Exact colour / brand, case-insensitive. */
+  /** Exact colour / brand / material / season, case-insensitive. */
   color?: string | null;
   brand?: string | null;
+  material?: string | null;
+  season?: string | null;
   sort?: GarmentSort;
   limit?: number;
   offset?: number;

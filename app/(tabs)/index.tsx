@@ -3,15 +3,79 @@ import { Alert, Pressable, ScrollView, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { useDb } from '../../src/providers/DatabaseProvider';
-import { AppText, Button, Card, EmptyState, LoadingView, Screen, SectionHeader, StatTile } from '../../src/components/ui';
+import { AppText, Button, Card, EmptyState, LoadingView, Rule, Screen, SectionHeader, StatTile } from '../../src/components/ui';
 import { GarmentThumb } from '../../src/components/GarmentThumb';
 import { Logo } from '../../src/components/Logo';
 import { FadeIn, PressableScale } from '../../src/components/motion';
-import { LoadError, useLoad } from '../../src/components/screen-helpers';
-import { spacing, useTheme } from '../../src/theme';
+import { LoadError, errorText, useLoad } from '../../src/components/screen-helpers';
+import { numeric, spacing, useTheme } from '../../src/theme';
 import { backupStatus } from '../../src/features/backup/reminder';
 import { formatDay, toDateKey } from '../../src/features/planner/dates';
 import { garmentLabel } from '../../src/features/garments/display';
+
+type IoniconName = React.ComponentProps<typeof Ionicons>['name'];
+
+/** One navigational row: a tinted glyph, a name over a quiet explanation, and a direction cue. */
+function NavRow({
+  title,
+  subtitle,
+  icon,
+  onPress,
+  tone = 'plain',
+}: {
+  title: string;
+  subtitle: string;
+  icon: IoniconName;
+  onPress: () => void;
+  /** `alert` lifts a row that protects the user's data above ordinary navigation. */
+  tone?: 'plain' | 'alert';
+}) {
+  const t = useTheme();
+  const alert = tone === 'alert';
+  return (
+    <PressableScale
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityLabel={`${title}. ${subtitle}`}
+      style={{
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: spacing.md,
+        backgroundColor: alert ? t.accentSoft : t.card,
+        borderWidth: 1,
+        borderColor: alert ? t.accent : t.border,
+        borderRadius: 8,
+        paddingVertical: spacing.md,
+        paddingHorizontal: spacing.lg,
+        minHeight: 64,
+      }}
+    >
+      <View
+        style={{
+          width: 34,
+          height: 34,
+          borderRadius: 4,
+          alignItems: 'center',
+          justifyContent: 'center',
+          backgroundColor: alert ? 'transparent' : t.accentSoft,
+          borderWidth: alert ? 0 : 1,
+          borderColor: t.rule,
+        }}
+      >
+        <Ionicons name={icon} size={17} color={t.accent} accessibilityElementsHidden importantForAccessibility="no" />
+      </View>
+      <View style={{ flex: 1, gap: spacing.xxs }}>
+        <AppText variant="label" numberOfLines={2}>
+          {title}
+        </AppText>
+        <AppText variant="caption" color={t.muted} numberOfLines={2}>
+          {subtitle}
+        </AppText>
+      </View>
+      <Ionicons name="chevron-forward" size={16} color={t.muted} accessibilityElementsHidden importantForAccessibility="no" />
+    </PressableScale>
+  );
+}
 
 export default function HomeScreen() {
   const t = useTheme();
@@ -50,57 +114,69 @@ export default function HomeScreen() {
   if (error) return <Screen><LoadError message={error} onRetry={reload} /></Screen>;
   if (!data) return <LoadingView />;
 
-  const link = (title: string, subtitle: string, icon: React.ComponentProps<typeof Ionicons>['name'], onPress: () => void) => (
-    <PressableScale onPress={onPress} accessibilityRole="button">
-      <Card style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.md }}>
-        <Ionicons name={icon} size={22} color={t.accent} />
-        <View style={{ flex: 1 }}>
-          <AppText variant="label">{title}</AppText>
-          <AppText variant="caption" color={t.muted}>{subtitle}</AppText>
-        </View>
-        <Ionicons name="chevron-forward" size={18} color={t.muted} />
-      </Card>
-    </PressableScale>
-  );
-
   const steps = [
     { label: 'Add a garment', done: data.total > 0, go: () => router.push('/garment/new') },
     { label: 'Put an outfit together', done: data.outfitCount > 0, go: () => router.push('/outfit/new') },
     { label: 'Plan a day', done: data.plannedDays > 0, go: () => router.push('/plan') },
   ];
-  const showGuide = !data.guideDismissed && steps.some((s) => !s.done);
-  const backup = backupStatus(data.lastBackup, new Date(), data.total + data.imported > 0);
+  const isEmpty = data.total === 0 && data.imported === 0;
+  // The empty state already leads with the same first steps, so showing both buries the main action.
+  const showGuide = !isEmpty && !data.guideDismissed && steps.some((s) => !s.done);
+  const backup = backupStatus(data.lastBackup, new Date(), !isEmpty);
+  const dateline = new Date().toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' });
+  const todayTitle = data.wornToday
+    ? `Wearing: ${data.wornToday.outfit_name}`
+    : data.todayPlan
+      ? `Today: ${data.todayPlan.outfit_name}`
+      : 'Nothing planned today';
+  const todaySubtitle = data.next ? `Next: ${formatDay(data.next.date)} · ${data.next.outfit_name}` : 'Open the planner';
 
   return (
     <Screen scroll>
-      <FadeIn style={{ gap: spacing.lg }}>
-        <Logo />
+      <FadeIn style={{ gap: spacing.xl }}>
+        <View style={{ gap: spacing.md }}>
+          <View style={{ flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: spacing.md }}>
+            <Logo />
+            <AppText variant="eyebrow" color={t.muted} style={[numeric, { paddingTop: spacing.sm }]} numberOfLines={1}>
+              {dateline}
+            </AppText>
+          </View>
+          <Rule />
+        </View>
 
         {showGuide ? (
-          <Card style={{ gap: spacing.sm }}>
+          <Card style={{ paddingVertical: spacing.md + 2 }}>
             <SectionHeader
               title="Getting started"
-              action={<Button title="Hide" variant="ghost" onPress={() => void prefs.set('guide_dismissed', 'true').then(reload, (e) => Alert.alert('Could not hide', String(e)))} />}
+              action={<Button title="Hide" variant="ghost" onPress={() => void prefs.set('guide_dismissed', 'true').then(reload, (e) => Alert.alert('Could not hide', errorText(e)))} />}
             />
-            {steps.map((s, i) => (
-              <Pressable
-                key={s.label}
-                onPress={s.go}
-                accessibilityRole="button"
-                accessibilityLabel={`Step ${i + 1}: ${s.label}${s.done ? ', done' : ''}`}
-                style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.md, paddingVertical: spacing.md }}
-              >
-                <Ionicons name={s.done ? 'checkmark-circle' : 'ellipse-outline'} size={20} color={s.done ? t.success : t.muted} />
-                <AppText variant="body" color={s.done ? t.muted : t.text} style={{ flex: 1 }}>{s.label}</AppText>
-                <Ionicons name="chevron-forward" size={16} color={t.muted} />
-              </Pressable>
-            ))}
+            <View style={{ marginTop: spacing.xs }}>
+              {steps.map((s, i) => (
+                <React.Fragment key={s.label}>
+                  {i > 0 ? <Rule /> : null}
+                  <Pressable
+                    onPress={s.go}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Step ${i + 1}: ${s.label}${s.done ? ', done' : ''}`}
+                    style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.md, paddingVertical: spacing.md }}
+                  >
+                    <Ionicons name={s.done ? 'checkmark-circle' : 'ellipse-outline'} size={19} color={s.done ? t.success : t.muted} />
+                    <AppText variant="body" color={s.done ? t.muted : t.text} style={{ flex: 1 }}>
+                      {s.label}
+                    </AppText>
+                    <Ionicons name="chevron-forward" size={15} color={t.faint} />
+                  </Pressable>
+                </React.Fragment>
+              ))}
+            </View>
           </Card>
         ) : null}
 
-        {backup.due ? link(backup.label, 'Your wardrobe exists only on this phone. Back it up.', 'shield-checkmark-outline', () => router.push('/profile')) : null}
+        {backup.due ? (
+          <NavRow tone="alert" title={backup.label} subtitle="Your wardrobe exists only on this phone. Back it up." icon="shield-checkmark-outline" onPress={() => router.push('/profile')} />
+        ) : null}
 
-        {data.total === 0 && data.imported === 0 ? (
+        {isEmpty ? (
           <EmptyState
             icon="images-outline"
             title="Your wardrobe is empty"
@@ -115,31 +191,26 @@ export default function HomeScreen() {
           />
         ) : (
           <>
-            {link(
-              data.wornToday ? `Wearing: ${data.wornToday.outfit_name}` : data.todayPlan ? `Today: ${data.todayPlan.outfit_name}` : 'Nothing planned today',
-              data.next ? `Next: ${formatDay(data.next.date)} · ${data.next.outfit_name}` : 'Open the planner',
-              'calendar-outline',
-              () => router.push('/plan'),
-            )}
+            <NavRow title={todayTitle} subtitle={todaySubtitle} icon="calendar-outline" onPress={() => router.push('/plan')} />
 
             <View style={{ flexDirection: 'row', gap: spacing.md }}>
               <StatTile value={data.total} label="Garments" />
               <StatTile value={data.outfitCount} label="Outfits" />
             </View>
 
-            {data.pending > 0
-              ? link(
-                  'Finish adding your photos',
-                  `${data.pending} imported photo${data.pending === 1 ? '' : 's'} not in your closet yet.`,
-                  'images-outline',
-                  () => router.push('/ingest/history'),
-                )
-              : null}
+            {data.pending > 0 ? (
+              <NavRow
+                title="Finish adding your photos"
+                subtitle={`${data.pending} imported photo${data.pending === 1 ? '' : 's'} not in your closet yet.`}
+                icon="images-outline"
+                onPress={() => router.push('/ingest/history')}
+              />
+            ) : null}
 
             {data.recent.length > 0 ? (
-              <Card>
+              <Card style={{ paddingBottom: spacing.md }}>
                 <SectionHeader title="Recently added" action={<Button title="Closet" variant="ghost" onPress={() => router.push('/closet')} />} />
-                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: spacing.sm, marginTop: spacing.md }}>
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: spacing.sm, paddingTop: spacing.md }}>
                   {data.recent.map((g) => (
                     <Pressable key={g.id} onPress={() => router.push(`/garment/${g.id}`)} accessibilityRole="button" accessibilityLabel={garmentLabel(g)}>
                       <GarmentThumb uri={g.image_path} style={{ width: 88 }} />
@@ -149,7 +220,7 @@ export default function HomeScreen() {
               </Card>
             ) : null}
 
-            {link('Insights', 'What you own and what you actually wear', 'bar-chart-outline', () => router.push('/insights'))}
+            <NavRow title="Insights" subtitle="What you own and what you actually wear" icon="bar-chart-outline" onPress={() => router.push('/insights')} />
 
             <View style={{ flexDirection: 'row', gap: spacing.md }}>
               <Button title="Add photos" onPress={() => router.push('/ingest')} style={{ flex: 1 }} />

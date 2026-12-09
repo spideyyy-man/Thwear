@@ -2,7 +2,7 @@ import React, { useCallback, useState } from 'react';
 import { Alert, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useDb } from '../../src/providers/DatabaseProvider';
-import { AppText, Button, Card, Chip, EmptyState, LoadingView, Screen, SectionHeader, TextField } from '../../src/components/ui';
+import { AppText, Button, Card, Chip, EmptyState, LoadingView, Rule, Screen, SectionHeader, TextField } from '../../src/components/ui';
 import { GarmentPicker } from '../../src/components/GarmentPicker';
 import { OutfitComposition } from '../../src/components/OutfitComposition';
 import { OutfitItems } from '../../src/components/OutfitItems';
@@ -68,34 +68,43 @@ export default function NewOutfitScreen() {
   return (
     <Screen scroll>
       {chosen.length > 0 ? (
-        <Card>
+        <Card padded={false} style={{ padding: spacing.sm }}>
           <OutfitComposition garments={chosen} />
         </Card>
       ) : null}
 
-      <SectionHeader
-        title={`${chosen.length} garment${chosen.length === 1 ? '' : 's'}`}
-        action={<Button title="Choose" variant="secondary" onPress={() => setPicking(true)} />}
-      />
+      <View style={{ gap: spacing.sm }}>
+        <SectionHeader
+          title={`${chosen.length} garment${chosen.length === 1 ? '' : 's'}`}
+          action={<Button title="Choose" variant="secondary" onPress={() => setPicking(true)} />}
+        />
+        <Rule />
+      </View>
       {chosen.length < 2 ? <AppText variant="caption" color={t.muted}>An outfit needs at least two garments.</AppText> : null}
       <OutfitItems garments={chosen} onReorder={setSelected} onRemove={toggle} />
       <GarmentPicker visible={picking} garments={all} selected={selected} onToggle={toggle} onClose={() => setPicking(false)} />
 
-      <View style={{ gap: spacing.sm }}>
-        <AppText variant="label" color={t.muted}>Name</AppText>
-        <TextField label="Outfit name" value={name} onChangeText={setName} placeholder="e.g. Weekend casual" />
-      </View>
-      <View style={{ gap: spacing.sm }}>
-        <AppText variant="label" color={t.muted}>Occasion</AppText>
-        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.md }}>
-          {OCCASIONS.map((o) => (
-            <Chip key={o} label={o} selected={occasion === o} onPress={() => setOccasion((prev) => (prev === o ? '' : o))} />
-          ))}
+      <View style={{ gap: spacing.md }}>
+        <SectionHeader title="Details" />
+        <Rule />
+        <View style={{ gap: spacing.lg, marginTop: spacing.xxs }}>
+          <View style={{ gap: spacing.sm }}>
+            <AppText variant="label" color={t.muted}>Name</AppText>
+            <TextField label="Outfit name" value={name} onChangeText={setName} placeholder="e.g. Weekend casual" />
+          </View>
+          <View style={{ gap: spacing.sm }}>
+            <AppText variant="label" color={t.muted}>Occasion</AppText>
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm }}>
+              {OCCASIONS.map((o) => (
+                <Chip key={o} label={o} selected={occasion === o} onPress={() => setOccasion((prev) => (prev === o ? '' : o))} />
+              ))}
+            </View>
+          </View>
+          <View style={{ gap: spacing.sm }}>
+            <AppText variant="label" color={t.muted}>Notes</AppText>
+            <TextField label="Notes" value={notes} onChangeText={setNotes} placeholder="Optional" multiline />
+          </View>
         </View>
-      </View>
-      <View style={{ gap: spacing.sm }}>
-        <AppText variant="label" color={t.muted}>Notes</AppText>
-        <TextField label="Notes" value={notes} onChangeText={setNotes} placeholder="Optional" multiline />
       </View>
 
       <Button title="Save outfit" onPress={save} loading={busy} />

@@ -7,8 +7,8 @@ import { useFocusEffect, useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useDb } from '../../src/providers/DatabaseProvider';
 import { useUnsavedGuard } from '../../src/components/screen-helpers';
-import { AppText, Button, Card } from '../../src/components/ui';
-import { radius, spacing, useTheme } from '../../src/theme';
+import { AppText, Button, Card, Rule, SectionHeader } from '../../src/components/ui';
+import { numeric, radius, spacing, useTheme } from '../../src/theme';
 import type { ImportItem, ImportSummary } from '../../src/features/ingestion/service';
 import type { IngestionSource } from '../../src/features/ingestion/types';
 import { drainCapturedPhotos } from '../../src/features/ingestion/cameraBuffer';
@@ -151,91 +151,110 @@ export default function IngestScreen() {
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: t.bg }} edges={['bottom']}>
       <ScrollView contentContainerStyle={{ padding: spacing.lg, gap: spacing.lg, paddingBottom: spacing.xxl }}>
-        <AppText variant="body" color={t.muted}>
-          Capture or select multiple photos, review them, then import. Next, open each photo to add its garments to
-          your closet.
-        </AppText>
-
-        <View style={{ flexDirection: 'row', gap: spacing.md }}>
-          <Button title="Camera" variant="secondary" onPress={addFromCamera} style={{ flex: 1 }} />
-          <Button title="Gallery" variant="secondary" onPress={addFromGallery} style={{ flex: 1 }} />
+        <View style={{ gap: spacing.md }}>
+          <AppText variant="lede" color={t.muted}>
+            Capture or select multiple photos, review them, then import. Next, open each photo to add its garments to
+            your closet.
+          </AppText>
+          <Rule />
+          <View style={{ flexDirection: 'row', gap: spacing.sm }}>
+            <Button title="Camera" variant="secondary" onPress={addFromCamera} style={{ flex: 1 }} />
+            <Button title="Gallery" variant="secondary" onPress={addFromGallery} style={{ flex: 1 }} />
+          </View>
         </View>
 
         {summary ? (
-          <Card style={{ gap: spacing.md }}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
+          <Card padded={false}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm, padding: spacing.lg }}>
               <Ionicons
                 name={summary.failed > 0 ? 'alert-circle' : 'checkmark-circle'}
-                size={22}
+                size={20}
                 color={summary.failed > 0 ? t.danger : t.success}
               />
-              <AppText variant="heading">{summary.failed > 0 ? 'Import finished with issues' : 'Import complete'}</AppText>
+              <AppText variant="heading" header style={{ flex: 1 }}>
+                {summary.failed > 0 ? 'Import finished with issues' : 'Import complete'}
+              </AppText>
             </View>
-            <View style={{ gap: spacing.sm }}>
-              <ResultRow icon="checkmark-circle-outline" color={t.success} label="Imported" value={summary.imported} />
+            <Rule />
+            <View style={{ paddingHorizontal: spacing.lg, paddingVertical: spacing.xs }}>
+              <ResultRow label="Imported" value={summary.imported} />
               {summary.duplicates > 0 ? (
-                <ResultRow icon="copy-outline" color={t.warn} label="Duplicates skipped" value={summary.duplicates} />
+                <>
+                  <Rule />
+                  <ResultRow label="Duplicates skipped" value={summary.duplicates} />
+                </>
               ) : null}
               {summary.failed > 0 ? (
-                <ResultRow icon="alert-circle-outline" color={t.danger} label="Failed" value={summary.failed} />
+                <>
+                  <Rule />
+                  <ResultRow label="Failed" value={summary.failed} />
+                </>
               ) : null}
             </View>
-            <AppText variant="caption" color={t.muted}>Open a photo to add its garments to your closet.</AppText>
-            <View style={{ flexDirection: 'row', gap: spacing.md, marginTop: spacing.xs }}>
-              <Button title="Add garments" onPress={() => router.replace('/ingest/history')} style={{ flex: 1 }} />
-              <Button title="Done" variant="secondary" onPress={() => router.back()} style={{ flex: 1 }} />
+            <Rule />
+            <View style={{ padding: spacing.lg, gap: spacing.md }}>
+              <AppText variant="caption" color={t.muted}>Open a photo to add its garments to your closet.</AppText>
+              <View style={{ flexDirection: 'row', gap: spacing.sm }}>
+                <Button title="Add garments" onPress={() => router.replace('/ingest/history')} style={{ flex: 1 }} />
+                <Button title="Done" variant="secondary" onPress={() => router.back()} style={{ flex: 1 }} />
+              </View>
             </View>
           </Card>
         ) : null}
 
         {picked.length > 0 ? (
           <>
-            {hasFailures && !busy ? (
-              <AppText variant="label" color={t.danger}>
-                {picked.length} photo{picked.length === 1 ? '' : 's'} failed — review the reasons below, remove any you
-                want to skip, then retry.
-              </AppText>
-            ) : (
-              <AppText variant="label" color={t.muted}>
-                {picked.length} photo{picked.length === 1 ? '' : 's'} ready{busy ? '' : ' — tap × to remove'}
-              </AppText>
-            )}
+            <View style={{ gap: spacing.sm }}>
+              <SectionHeader
+                title={hasFailures && !busy ? 'Needs attention' : 'Selected'}
+                action={
+                  <AppText variant="label" color={t.muted} style={numeric}>
+                    {picked.length}
+                  </AppText>
+                }
+              />
+              <Rule />
+              {hasFailures && !busy ? (
+                <AppText variant="caption" color={t.danger}>
+                  Review the reasons below, remove any you want to skip, then retry.
+                </AppText>
+              ) : (
+                <AppText variant="caption" color={t.muted}>
+                  {busy ? 'Importing — keep this screen open.' : 'Tap × on a photo to remove it.'}
+                </AppText>
+              )}
+            </View>
             <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm }}>
               {picked.map((p) => {
                 const err = errors[p.uri];
                 return (
-                  <View key={p.uri} style={{ width: '31%' }}>
-                    <View style={{ width: '100%', aspectRatio: 1 }}>
-                      <Image
-                        source={{ uri: p.uri }}
-                        style={{
-                          width: '100%',
-                          height: '100%',
-                          borderRadius: radius.md,
-                          borderWidth: err ? 2 : 1,
-                          borderColor: err ? t.danger : t.border,
-                        }}
-                        contentFit="cover"
-                      />
+                  <View key={p.uri} style={{ width: '31%', gap: spacing.xs }}>
+                    <View
+                      style={{
+                        width: '100%',
+                        aspectRatio: 1,
+                        borderRadius: radius.md,
+                        overflow: 'hidden',
+                        borderWidth: 1,
+                        borderColor: err ? t.danger : t.border,
+                        backgroundColor: t.bgElevated,
+                      }}
+                    >
+                      <Image source={{ uri: p.uri }} style={{ width: '100%', height: '100%' }} contentFit="cover" />
                       <View
                         style={{
                           position: 'absolute',
                           bottom: 4,
                           left: 4,
-                          backgroundColor: 'rgba(0,0,0,0.6)',
+                          backgroundColor: t.scrim,
                           borderRadius: radius.pill,
-                          paddingHorizontal: 6,
-                          height: 20,
-                          flexDirection: 'row',
+                          width: 22,
+                          height: 22,
                           alignItems: 'center',
-                          gap: 3,
+                          justifyContent: 'center',
                         }}
                       >
-                        <Ionicons
-                          name={err ? 'alert-circle' : p.source === 'camera' ? 'camera' : 'images'}
-                          size={11}
-                          color={err ? t.danger : '#fff'}
-                        />
+                        <Ionicons name={p.source === 'camera' ? 'camera' : 'images'} size={12} color="#fff" />
                       </View>
                       {!busy ? (
                         <Pressable
@@ -247,10 +266,10 @@ export default function IngestScreen() {
                             position: 'absolute',
                             top: 4,
                             right: 4,
-                            backgroundColor: 'rgba(0,0,0,0.6)',
+                            backgroundColor: t.scrim,
                             borderRadius: radius.pill,
-                            width: 24,
-                            height: 24,
+                            width: 26,
+                            height: 26,
                             alignItems: 'center',
                             justifyContent: 'center',
                           }}
@@ -260,7 +279,7 @@ export default function IngestScreen() {
                       ) : null}
                     </View>
                     {err ? (
-                      <AppText variant="caption" color={t.danger} numberOfLines={2} style={{ marginTop: 4 }}>
+                      <AppText variant="caption" color={t.danger} numberOfLines={2}>
                         {err}
                       </AppText>
                     ) : null}
@@ -270,21 +289,25 @@ export default function IngestScreen() {
             </View>
 
             {busy ? (
-              <Card>
-                <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-                  <AppText variant="label">Importing {progress.done}/{progress.total}…</AppText>
-                  <AppText variant="label" color={t.muted}>
-                    {progress.total ? Math.round((progress.done / progress.total) * 100) : 0}%
-                  </AppText>
-                </View>
-                <View style={{ height: 6, borderRadius: 3, backgroundColor: t.border, marginTop: spacing.sm, overflow: 'hidden' }}>
-                  <View
-                    style={{
-                      height: 6,
-                      backgroundColor: t.accent,
-                      width: `${progress.total ? (progress.done / progress.total) * 100 : 0}%`,
-                    }}
-                  />
+              <Card padded={false}>
+                <View style={{ padding: spacing.lg, gap: spacing.sm }}>
+                  <View style={{ flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', gap: spacing.md }}>
+                    <AppText variant="body" style={numeric} numberOfLines={1}>
+                      Importing {progress.done} of {progress.total}
+                    </AppText>
+                    <AppText variant="label" color={t.muted} style={numeric}>
+                      {progress.total ? Math.round((progress.done / progress.total) * 100) : 0}%
+                    </AppText>
+                  </View>
+                  <View style={{ height: 4, backgroundColor: t.rule, overflow: 'hidden' }}>
+                    <View
+                      style={{
+                        height: 4,
+                        backgroundColor: t.accent,
+                        width: `${progress.total ? (progress.done / progress.total) * 100 : 0}%`,
+                      }}
+                    />
+                  </View>
                 </View>
               </Card>
             ) : (
@@ -296,8 +319,11 @@ export default function IngestScreen() {
           </>
         ) : summary ? null : (
           <Card style={{ alignItems: 'center', paddingVertical: spacing.xxl, gap: spacing.sm }}>
-            <Ionicons name="images-outline" size={28} color={t.muted} />
+            <Ionicons name="images-outline" size={26} color={t.faint} />
             <AppText variant="body" color={t.muted}>No photos selected yet.</AppText>
+            <AppText variant="caption" color={t.muted} style={{ textAlign: 'center', maxWidth: 280 }}>
+              Choose Camera or Gallery above. Photos stay on this device.
+            </AppText>
           </Card>
         )}
       </ScrollView>
@@ -305,25 +331,12 @@ export default function IngestScreen() {
   );
 }
 
-function ResultRow({
-  icon,
-  color,
-  label,
-  value,
-}: {
-  icon: React.ComponentProps<typeof Ionicons>['name'];
-  color: string;
-  label: string;
-  value: number;
-}) {
+function ResultRow({ label, value }: { label: string; value: number }) {
   const t = useTheme();
   return (
-    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
-        <Ionicons name={icon} size={18} color={color} />
-        <AppText variant="body" color={t.muted}>{label}</AppText>
-      </View>
-      <AppText variant="label">{String(value)}</AppText>
+    <View style={{ flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', gap: spacing.md, paddingVertical: spacing.md }}>
+      <AppText variant="body" color={t.muted}>{label}</AppText>
+      <AppText variant="label" style={numeric}>{String(value)}</AppText>
     </View>
   );
 }

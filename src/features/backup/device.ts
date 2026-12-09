@@ -120,14 +120,17 @@ export async function openBackup(file: File, password: string): Promise<Manifest
   return (await withContents(file, password, inspectBackup)).manifest;
 }
 
+/** A folder name that cannot collide with an earlier restore or merge in the same millisecond. */
+const restoreStamp = () => `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+
 export async function replaceWithBackup(db: SQLiteDB, file: File, password: string): Promise<Manifest> {
-  const manifest = await withContents(file, password, (r) => restoreBackup(db, files, r, ImageService.root, String(Date.now())));
+  const manifest = await withContents(file, password, (r) => restoreBackup(db, files, r, ImageService.root, restoreStamp()));
   file.delete();
   return manifest;
 }
 
 export async function addFromBackup(db: SQLiteDB, file: File, password: string) {
-  const added = await withContents(file, password, (r) => mergeBackup(db, files, r, ImageService.root, String(Date.now())));
+  const added = await withContents(file, password, (r) => mergeBackup(db, files, r, ImageService.root, restoreStamp()));
   file.delete();
   return added;
 }

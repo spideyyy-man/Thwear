@@ -4,8 +4,8 @@ import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useDb } from '../../../src/providers/DatabaseProvider';
-import { AppText, Button, Card, LoadingView, Screen } from '../../../src/components/ui';
-import { radius, spacing, useTheme } from '../../../src/theme';
+import { AppText, Button, LoadingView, Rule, Screen, SectionHeader } from '../../../src/components/ui';
+import { numeric, radius, spacing, useTheme } from '../../../src/theme';
 import { ImageService } from '../../../src/services/images';
 import { garmentLabel } from '../../../src/features/garments/display';
 import type { Garment } from '../../../src/features/garments/types';
@@ -47,7 +47,7 @@ export default function ImportedPhotoScreen() {
   if (!rec) {
     return (
       <Screen>
-        <AppText variant="heading">Photo not found</AppText>
+        <AppText variant="title" header>Photo not found</AppText>
         <AppText variant="body" color={t.muted}>It may have been deleted.</AppText>
         <Button title="Back" variant="secondary" onPress={() => router.back()} />
       </Screen>
@@ -85,45 +85,59 @@ export default function ImportedPhotoScreen() {
 
   return (
     <Screen scroll>
-      <View style={{ backgroundColor: '#000', borderRadius: radius.lg, overflow: 'hidden' }}>
+      <View style={{ borderWidth: 1, borderColor: t.border, borderRadius: radius.lg, overflow: 'hidden', backgroundColor: t.bgElevated }}>
         <Image source={{ uri: rec.original_path }} style={{ width: '100%', height: 380 }} contentFit="contain" />
       </View>
 
-      <Card style={{ gap: spacing.md }}>
-        <Row icon={rec.source === 'camera' ? 'camera-outline' : 'images-outline'} label="Source" value={rec.source === 'camera' ? 'Camera' : 'Gallery'} />
-        <Row icon="calendar-outline" label="Imported" value={new Date(rec.created_at).toLocaleString()} />
-        {rec.width && rec.height ? <Row icon="resize-outline" label="Dimensions" value={`${rec.width} × ${rec.height}`} /> : null}
-      </Card>
+      <View>
+        <DetailRow label="Source" value={rec.source === 'camera' ? 'Camera' : 'Gallery'} />
+        <Rule />
+        <DetailRow label="Imported" value={new Date(rec.created_at).toLocaleString()} />
+        {rec.width && rec.height ? (
+          <>
+            <Rule />
+            <DetailRow label="Dimensions" value={`${rec.width} × ${rec.height}`} />
+          </>
+        ) : null}
+      </View>
 
       {linked.length > 0 ? (
-        <Card style={{ gap: spacing.md }}>
-          <AppText variant="heading">In your closet from this photo</AppText>
+        <View style={{ gap: spacing.sm }}>
+          <SectionHeader title="In your closet from this photo" />
+          <Rule />
           {linked.map((g) => (
-            <Pressable key={g.id} accessibilityRole="button" onPress={() => router.push(`/garment/${g.id}`)}>
-              <AppText variant="body" color={t.accent}>{garmentLabel(g)}</AppText>
-            </Pressable>
+            <View key={g.id}>
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => router.push(`/garment/${g.id}`)}
+                style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.md, paddingVertical: spacing.md, minHeight: 44 }}
+              >
+                <AppText variant="body" style={{ flex: 1 }}>{garmentLabel(g)}</AppText>
+                <Ionicons name="chevron-forward" size={16} color={t.faint} />
+              </Pressable>
+              <Rule />
+            </View>
           ))}
-        </Card>
+        </View>
       ) : null}
 
-      <Button
-        title={linked.length > 0 ? 'Add another garment' : 'Add garment from this photo'}
-        onPress={() => router.push({ pathname: '/garment/new', params: { ingestionId: rec.id } })}
-      />
-      <Button title="Delete photo" variant="danger" onPress={confirmDelete} loading={busy} />
+      <View style={{ gap: spacing.sm }}>
+        <Button
+          title={linked.length > 0 ? 'Add another garment' : 'Add garment from this photo'}
+          onPress={() => router.push({ pathname: '/garment/new', params: { ingestionId: rec.id } })}
+        />
+        <Button title="Delete photo" variant="danger" onPress={confirmDelete} loading={busy} />
+      </View>
     </Screen>
   );
 }
 
-function Row({ icon, label, value }: { icon: React.ComponentProps<typeof Ionicons>['name']; label: string; value: string }) {
+function DetailRow({ label, value }: { label: string; value: string }) {
   const t = useTheme();
   return (
-    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
-        <Ionicons name={icon} size={16} color={t.muted} />
-        <AppText variant="body" color={t.muted}>{label}</AppText>
-      </View>
-      <AppText variant="label">{value}</AppText>
+    <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: spacing.lg, paddingVertical: spacing.md }}>
+      <AppText variant="caption" color={t.muted} style={{ width: 84 }}>{label}</AppText>
+      <AppText variant="body" style={[numeric, { flex: 1 }]}>{value}</AppText>
     </View>
   );
 }

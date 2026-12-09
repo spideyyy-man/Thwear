@@ -2,7 +2,6 @@ import React, { createContext, useContext, useEffect, useState } from 'react';
 import { View } from 'react-native';
 import { initDatabase } from '../db';
 import type { SQLiteDB } from '../db/port';
-import { getDetectionProvider } from '../detection';
 import { IngestionRepository } from '../features/ingestion/repository';
 import { IngestionService } from '../features/ingestion/service';
 import { ImageService } from '../services/images';
@@ -54,7 +53,7 @@ export function DatabaseProvider({ children }: { children: React.ReactNode }) {
         setValue({
           db,
           ingestion: new IngestionRepository(db),
-          ingestionService: new IngestionService(db, getDetectionProvider(), { hashFile, images: ImageService }),
+          ingestionService: new IngestionService(db, { hashFile, images: ImageService }),
           garments: new GarmentRepository(db),
           outfits: new OutfitRepository(db),
           prefs: new PreferencesRepository(db),

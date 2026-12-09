@@ -16,11 +16,14 @@ export class GarmentRepository {
   async create(g: NewGarment): Promise<void> {
     await this.db.runAsync(
       `INSERT INTO garments
-         (id, class_id, name, color, notes, image_path, ingestion_id, bytes, available, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         (id, class_id, name, color, notes, image_path, ingestion_id, bytes, available,
+          purchase_date, purchase_price_cents, purchase_currency, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         g.id, g.class_id ?? null, g.name?.trim() ?? '', g.color ?? null, g.notes ?? null,
-        g.image_path ?? null, g.ingestion_id ?? null, g.bytes ?? null, g.available ?? 1, g.created_at, g.updated_at,
+        g.image_path ?? null, g.ingestion_id ?? null, g.bytes ?? null, g.available ?? 1,
+        g.purchase_date ?? null, g.purchase_price_cents ?? null, g.purchase_currency ?? null,
+        g.created_at, g.updated_at,
       ],
     );
   }
@@ -142,6 +145,14 @@ export class GarmentRepository {
       where.push("EXISTS (SELECT 1 FROM garment_attributes a WHERE a.garment_id = g.id AND a.key = 'brand' AND LOWER(a.value) = LOWER(?))");
       params.push(q.brand);
     }
+    if (q.material) {
+      where.push("EXISTS (SELECT 1 FROM garment_attributes a WHERE a.garment_id = g.id AND a.key = 'material' AND LOWER(a.value) = LOWER(?))");
+      params.push(q.material);
+    }
+    if (q.season) {
+      where.push("EXISTS (SELECT 1 FROM garment_attributes a WHERE a.garment_id = g.id AND a.key = 'season' AND LOWER(a.value) = LOWER(?))");
+      params.push(q.season);
+    }
     const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
     const order =
       q.sort === 'name'
@@ -174,6 +185,9 @@ export class GarmentRepository {
     if (patch.image_path !== undefined) add('image_path', patch.image_path);
     if (patch.available !== undefined) add('available', patch.available);
     if (patch.in_laundry !== undefined) add('in_laundry', patch.in_laundry);
+    if (patch.purchase_date !== undefined) add('purchase_date', patch.purchase_date);
+    if (patch.purchase_price_cents !== undefined) add('purchase_price_cents', patch.purchase_price_cents);
+    if (patch.purchase_currency !== undefined) add('purchase_currency', patch.purchase_currency);
     if (sets.length === 0) return;
     add('updated_at', updatedAt);
     params.push(id);
@@ -216,6 +230,39 @@ export class GarmentRepository {
 
   async remove(id: string): Promise<void> {
     await this.db.runAsync('DELETE FROM garments WHERE id = ?', [id]);
+  }
+
+  /**
+   * Copy a garment — same photo, category, colour, brand/material/season and purchase details — into a
+   * new row the user can then adjust. Availability, laundry and favourite are reset so the copy is a
+   * fresh, wearable item. The photo itself is shared, not duplicated: {@link unreferenced} counts every
+   * row that points at a path, so deleting one copy never removes a file another still uses.
+   * Returns the new id, or null when the source no longer exists.
+   */
+  async duplicate(id: string, newGarmentId: string, updatedAt: string): Promise<string | null> {
+    const src = await this.getById(id);
+    if (!src) return null;
+    const attrs = await this.getAttributes(id);
+    await this.db.withTransactionAsync(async () => {
+      await this.create({
+        id: newGarmentId,
+        class_id: src.class_id,
+        name: src.name,
+        color: src.color,
+        notes: src.notes,
+        image_path: src.image_path,
+        ingestion_id: src.ingestion_id,
+        bytes: src.bytes,
+        available: 1,
+        purchase_date: src.purchase_date,
+        purchase_price_cents: src.purchase_price_cents,
+        purchase_currency: src.purchase_currency,
+        created_at: updatedAt,
+        updated_at: updatedAt,
+      });
+      await this.writeAttributes(newGarmentId, attrs);
+    });
+    return newGarmentId;
   }
 
   /**
@@ -290,18 +337,23 @@ export class GarmentRepository {
     return { orphanImagePaths };
   }
 
-  /** Distinct colours, brands and materials in use, for filters and suggestions. */
-  async filterOptions(): Promise<{ colors: string[]; brands: string[]; materials: string[] }> {
+  /** Distinct colours, brands, materials and seasons in use, for filters and suggestions. */
+  async filterOptions(): Promise<{ colors: string[]; brands: string[]; materials: string[]; seasons: string[] }> {
     const colors = await this.db.getAllAsync<{ v: string }>(
       "SELECT MIN(TRIM(color)) AS v FROM garments WHERE TRIM(COALESCE(color, '')) <> '' GROUP BY LOWER(TRIM(color)) ORDER BY v",
     );
-    const brands = await this.db.getAllAsync<{ v: string }>(
-      "SELECT MIN(value) AS v FROM garment_attributes WHERE key = 'brand' AND value <> '' GROUP BY LOWER(value) ORDER BY v",
-    );
-    const materials = await this.db.getAllAsync<{ v: string }>(
-      "SELECT MIN(value) AS v FROM garment_attributes WHERE key = 'material' AND value <> '' GROUP BY LOWER(value) ORDER BY v",
-    );
-    return { colors: colors.map((r) => r.v), brands: brands.map((r) => r.v), materials: materials.map((r) => r.v) };
+    const attr = (key: string) =>
+      this.db.getAllAsync<{ v: string }>(
+        `SELECT MIN(value) AS v FROM garment_attributes WHERE key = ? AND value <> '' GROUP BY LOWER(value) ORDER BY v`,
+        [key],
+      );
+    const [brands, materials, seasons] = await Promise.all([attr('brand'), attr('material'), attr('season')]);
+    return {
+      colors: colors.map((r) => r.v),
+      brands: brands.map((r) => r.v),
+      materials: materials.map((r) => r.v),
+      seasons: seasons.map((r) => r.v),
+    };
   }
 
   async count(): Promise<number> {
@@ -315,11 +367,18 @@ export class GarmentRepository {
    * summed by {@link IngestionRepository.totalOriginalBytes}, so they are excluded here to avoid
    * double-counting. Self-syncing: deleting a garment drops its bytes from this sum automatically.
    * (Rows added before the `bytes` migration have NULL bytes and are skipped by SUM.)
+   *
+   * Grouped by path so a duplicated garment (which shares its photo rather than copying the bytes)
+   * is counted once, never twice.
    */
   async totalOwnedImageBytes(): Promise<number> {
     const row = await this.db.getFirstAsync<{ n: number }>(
-      `SELECT COALESCE(SUM(bytes), 0) AS n FROM garments
-        WHERE ingestion_id IS NULL OR image_path NOT IN (SELECT original_path FROM ingestion_records)`,
+      `SELECT COALESCE(SUM(bytes), 0) AS n FROM (
+         SELECT MAX(bytes) AS bytes FROM garments
+          WHERE image_path IS NOT NULL
+            AND (ingestion_id IS NULL OR image_path NOT IN (SELECT original_path FROM ingestion_records))
+          GROUP BY image_path
+       )`,
     );
     return row?.n ?? 0;
   }

@@ -2,12 +2,12 @@ import React, { useCallback, useState } from 'react';
 import { Alert, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useDb } from '../../src/providers/DatabaseProvider';
-import { AppText, Badge, Button, Card, Chip, EmptyState, LoadingView, Screen, SectionHeader, TextField } from '../../src/components/ui';
+import { AppText, Badge, Button, Card, Chip, EmptyState, LoadingView, Rule, Screen, SectionHeader, TextField } from '../../src/components/ui';
 import { GarmentPicker } from '../../src/components/GarmentPicker';
 import { OutfitComposition } from '../../src/components/OutfitComposition';
 import { OutfitItems } from '../../src/components/OutfitItems';
 import { LoadError, confirmDestructive, useAction, useLoad, useUnsavedGuard } from '../../src/components/screen-helpers';
-import { spacing, useTheme } from '../../src/theme';
+import { numeric, spacing, useTheme } from '../../src/theme';
 import { newId, nowIso } from '../../src/services/ids';
 import { OCCASIONS, OUTFIT_NAME_MAX } from '../../src/features/outfits/validation';
 import { useUndo } from '../../src/components/Undo';
@@ -76,7 +76,7 @@ export default function OutfitDetailScreen() {
   function wornToday() {
     const record = () =>
       void change(async () => {
-        await planner.markWorn(today, id, todayWear?.note ?? null, nowIso());
+        await planner.markWorn(today, id, todayWear?.note ?? null, nowIso(), { replace: true });
         Alert.alert('Recorded', 'Marked as worn today.');
       });
     if (todayWear && todayWear.outfit_id !== id) {
@@ -100,36 +100,49 @@ export default function OutfitDetailScreen() {
   return (
     <Screen scroll>
       {form ? (
-        <Card style={{ gap: spacing.sm }}>
-          <AppText variant="label" color={t.muted}>Name</AppText>
-          <TextField label="Outfit name" value={form.name} onChangeText={(name) => setForm({ ...form, name })} placeholder="Outfit name" autoFocus />
-          <AppText variant="label" color={t.muted}>Occasion</AppText>
-          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.md }}>
-            {OCCASIONS.map((o) => (
-              <Chip key={o} label={o} selected={form.occasion === o} onPress={() => setForm({ ...form, occasion: form.occasion === o ? '' : o })} />
-            ))}
+        <Card style={{ gap: spacing.lg, paddingVertical: spacing.lg }}>
+          <View style={{ gap: spacing.sm }}>
+            <AppText variant="label" color={t.muted}>Name</AppText>
+            <TextField label="Outfit name" value={form.name} onChangeText={(name) => setForm({ ...form, name })} placeholder="Outfit name" autoFocus />
           </View>
-          <AppText variant="label" color={t.muted}>Notes</AppText>
-          <TextField label="Notes" value={form.notes} onChangeText={(notes) => setForm({ ...form, notes })} placeholder="Optional" multiline />
-          <View style={{ flexDirection: 'row', gap: spacing.md }}>
+          <View style={{ gap: spacing.sm }}>
+            <AppText variant="label" color={t.muted}>Occasion</AppText>
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm }}>
+              {OCCASIONS.map((o) => (
+                <Chip key={o} label={o} selected={form.occasion === o} onPress={() => setForm({ ...form, occasion: form.occasion === o ? '' : o })} />
+              ))}
+            </View>
+          </View>
+          <View style={{ gap: spacing.sm }}>
+            <AppText variant="label" color={t.muted}>Notes</AppText>
+            <TextField label="Notes" value={form.notes} onChangeText={(notes) => setForm({ ...form, notes })} placeholder="Optional" multiline />
+          </View>
+          <View style={{ flexDirection: 'row', gap: spacing.sm }}>
             <Button title="Save" onPress={saveDetails} loading={busy} style={{ flex: 1 }} />
             <Button title="Cancel" variant="secondary" onPress={() => setForm(null)} style={{ flex: 1 }} />
           </View>
         </Card>
       ) : (
-        <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: spacing.md }}>
-          <View style={{ flex: 1, gap: spacing.xs }}>
-            <AppText variant="title">{outfit.name}</AppText>
-            {outfit.occasion ? <Badge label={outfit.occasion} tone="neutral" /> : null}
-            {outfit.notes ? <AppText variant="body" color={t.muted}>{outfit.notes}</AppText> : null}
-            <AppText variant="caption" color={t.muted}>{lastWorn ? `Last worn ${formatDay(lastWorn)}` : 'Not worn yet'}</AppText>
+        <View style={{ gap: spacing.md }}>
+          <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: spacing.md }}>
+            <View style={{ flex: 1, gap: spacing.xs }}>
+              <AppText variant="title" header>{outfit.name}</AppText>
+              <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: spacing.sm }}>
+                {outfit.occasion ? <Badge label={outfit.occasion} tone="neutral" /> : null}
+                <AppText variant="caption" color={t.muted} style={numeric}>
+                  {lastWorn ? `Last worn ${formatDay(lastWorn)}` : 'Not worn yet'}
+                </AppText>
+              </View>
+              {outfit.notes ? <AppText variant="body" color={t.muted}>{outfit.notes}</AppText> : null}
+            </View>
+            <Button title="Edit" variant="secondary" onPress={() => setForm({ name: outfit.name, notes: outfit.notes ?? '', occasion: outfit.occasion ?? '' })} />
           </View>
-          <Button title="Edit" variant="secondary" onPress={() => setForm({ name: outfit.name, notes: outfit.notes ?? '', occasion: outfit.occasion ?? '' })} />
+          <Rule />
         </View>
       )}
 
       {outfit.garments.length > 0 ? (
-        <Card>
+        <Card padded={false} style={{ padding: spacing.sm }}>
           <OutfitComposition garments={outfit.garments} />
         </Card>
       ) : null}
@@ -154,10 +167,13 @@ export default function OutfitDetailScreen() {
         />
       </View>
 
-      <SectionHeader
-        title={`${outfit.garments.length} garment${outfit.garments.length === 1 ? '' : 's'}`}
-        action={<Button title="+ Add" variant="secondary" onPress={() => setPicking(true)} />}
-      />
+      <View style={{ gap: spacing.sm }}>
+        <SectionHeader
+          title={`${outfit.garments.length} garment${outfit.garments.length === 1 ? '' : 's'}`}
+          action={<Button title="+ Add" variant="secondary" onPress={() => setPicking(true)} />}
+        />
+        <Rule />
+      </View>
       {outfit.garments.length < 2 ? (
         <AppText variant="caption" color={t.warn}>This outfit has fewer than two garments. Add more to complete it.</AppText>
       ) : null}
@@ -170,8 +186,9 @@ export default function OutfitDetailScreen() {
       <GarmentPicker visible={picking} garments={all} selected={ids} onToggle={toggle} onClose={() => setPicking(false)} />
 
       <View style={{ gap: spacing.md }}>
-        <AppText variant="eyebrow" color={t.muted}>Collections</AppText>
-        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.md }}>
+        <SectionHeader title="Collections" />
+        <Rule />
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm }}>
           {data.groups.map((g) => {
             const member = data.memberOf.includes(g.id);
             return <Chip key={g.id} label={g.name} selected={member} onPress={() => void change(() => collections.setMember(g.id, id, !member))} />;
@@ -191,32 +208,35 @@ export default function OutfitDetailScreen() {
         ) : null}
       </View>
 
-      <Button
-        title="Duplicate outfit"
-        variant="secondary"
-        disabled={busy}
-        onPress={() => void run(async () => {
-          const copy = newId();
-          await outfits.duplicate(id, copy, nowIso());
-          router.replace(`/outfit/${copy}`);
-        }, 'Could not duplicate')}
-      />
-      <Button
-        title="Delete outfit"
-        variant="danger"
-        disabled={busy}
-        onPress={() =>
-          confirmDestructive('Delete outfit', `Delete “${outfit.name}”? Plans for it are removed; wear history is kept.`, 'Delete', () =>
-            void run(async () => {
-              const restore = await snapshotOutfit(db, id);
-              await outfits.remove(id);
-              undo.offer({ message: `Deleted ${outfit.name}`, undo: restore });
-              allowLeave();
-              router.back();
-            }, 'Could not delete'),
-          )
-        }
-      />
+      <View style={{ gap: spacing.sm, marginTop: spacing.sm }}>
+        <Rule style={{ marginBottom: spacing.sm }} />
+        <Button
+          title="Duplicate outfit"
+          variant="secondary"
+          disabled={busy}
+          onPress={() => void run(async () => {
+            const copy = newId();
+            await outfits.duplicate(id, copy, nowIso());
+            router.replace(`/outfit/${copy}`);
+          }, 'Could not duplicate')}
+        />
+        <Button
+          title="Delete outfit"
+          variant="danger"
+          disabled={busy}
+          onPress={() =>
+            confirmDestructive('Delete outfit', `Delete “${outfit.name}”? Plans for it are removed; wear history is kept.`, 'Delete', () =>
+              void run(async () => {
+                const restore = await snapshotOutfit(db, id);
+                await outfits.remove(id);
+                undo.offer({ message: `Deleted ${outfit.name}`, undo: restore });
+                allowLeave();
+                router.back();
+              }, 'Could not delete'),
+            )
+          }
+        />
+      </View>
     </Screen>
   );
 }

@@ -43,16 +43,35 @@ export class PlannerRepository {
     return this.db.getAllAsync<Plan>(`${PLANS} WHERE p.date >= ? ORDER BY p.date LIMIT ?`, [from, limit]);
   }
 
-  /** Record what was worn on a day, replacing any earlier record for that day. */
-  async markWorn(date: string, outfitId: string, note: string | null, createdAt: string): Promise<void> {
+  /**
+   * Record what was worn on a day. Repeating the same outfit + note is a no-op, so a double tap
+   * cannot duplicate a day. A DIFFERENT outfit or note for a day that is already recorded is
+   * refused unless `replace` is set — wear history is never silently overwritten.
+   */
+  async markWorn(
+    date: string,
+    outfitId: string,
+    note: string | null,
+    createdAt: string,
+    opts: { replace?: boolean } = {},
+  ): Promise<void> {
+    const trimmed = note?.trim() || null;
     await this.db.withTransactionAsync(async () => {
       const outfit = await this.db.getFirstAsync<{ name: string }>('SELECT name FROM outfits WHERE id = ?', [outfitId]);
       if (!outfit) throw new Error('Outfit not found.');
+      const existing = await this.db.getFirstAsync<{ id: string; outfit_id: string | null; outfit_name: string; note: string | null }>(
+        'SELECT id, outfit_id, outfit_name, note FROM wear_log WHERE date = ?',
+        [date],
+      );
+      if (existing && !opts.replace) {
+        if (existing.outfit_id === outfitId && existing.note === trimmed) return;
+        throw new WearConflictError(date, existing.outfit_name);
+      }
       const id = newId();
       await this.db.runAsync('DELETE FROM wear_log WHERE date = ?', [date]);
       await this.db.runAsync(
         'INSERT INTO wear_log (id, date, outfit_id, outfit_name, note, created_at) VALUES (?, ?, ?, ?, ?, ?)',
-        [id, date, outfitId, outfit.name, note?.trim() || null, createdAt],
+        [id, date, outfitId, outfit.name, trimmed, createdAt],
       );
       await this.db.runAsync(
         'INSERT INTO wear_log_garments (wear_id, garment_id) SELECT ?, garment_id FROM outfit_garments WHERE outfit_id = ?',
@@ -76,5 +95,13 @@ export class PlannerRepository {
   /** Newest first. A limit of -1 means all. */
   async history(limit = 30): Promise<Wear[]> {
     return this.db.getAllAsync<Wear>(`${WEARS} ORDER BY date DESC LIMIT ?`, [limit]);
+  }
+}
+
+/** Thrown by {@link PlannerRepository.markWorn} when a day already has a different record. */
+export class WearConflictError extends Error {
+  constructor(readonly date: string, readonly outfitName: string) {
+    super(`A wear record already exists for ${date} (“${outfitName}”).`);
+    this.name = 'WearConflictError';
   }
 }

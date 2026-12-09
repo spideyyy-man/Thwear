@@ -1,7 +1,7 @@
 import React from 'react';
 import { Modal, ScrollView, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { AppText, Button, Chip, useReducedMotion } from './ui';
+import { AppText, Button, Chip, Rule, useReducedMotion } from './ui';
 import { spacing, useTheme } from '../theme';
 import { MACRO_CATEGORIES, prettyName } from '../taxonomy/taxonomy';
 import type { GarmentSort } from '../features/garments/types';
@@ -10,6 +10,8 @@ export interface Filters {
   macro: number | null;
   color: string | null;
   brand: string | null;
+  material: string | null;
+  season: string | null;
   sort: GarmentSort;
   availableOnly: boolean;
   favoritesOnly: boolean;
@@ -17,12 +19,13 @@ export interface Filters {
 }
 
 export const NO_FILTERS: Filters = {
-  macro: null, color: null, brand: null, sort: 'recent', availableOnly: false, favoritesOnly: false, laundryOnly: false,
+  macro: null, color: null, brand: null, material: null, season: null, sort: 'recent',
+  availableOnly: false, favoritesOnly: false, laundryOnly: false,
 };
 
 /** How many filters narrow the list (sorting does not). */
 export const filterCount = (f: Filters) =>
-  [f.macro != null, f.color, f.brand, f.availableOnly, f.favoritesOnly, f.laundryOnly].filter(Boolean).length;
+  [f.macro != null, f.color, f.brand, f.material, f.season, f.availableOnly, f.favoritesOnly, f.laundryOnly].filter(Boolean).length;
 
 const SORTS: { key: GarmentSort; label: string }[] = [
   { key: 'recent', label: 'Recent' },
@@ -35,6 +38,8 @@ export function ClosetFilters({
   value,
   colors,
   brands,
+  materials,
+  seasons,
   onChange,
   onClose,
 }: {
@@ -42,6 +47,8 @@ export function ClosetFilters({
   value: Filters;
   colors: string[];
   brands: string[];
+  materials: string[];
+  seasons: string[];
   onChange: (next: Filters) => void;
   onClose: () => void;
 }) {
@@ -51,17 +58,20 @@ export function ClosetFilters({
   const group = (title: string, chips: React.ReactNode) => (
     <View style={{ gap: spacing.md }}>
       <AppText variant="eyebrow" color={t.muted}>{title}</AppText>
-      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.md }}>{chips}</View>
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm }}>{chips}</View>
     </View>
   );
   return (
     <Modal visible={visible} animationType={reducedMotion ? 'none' : 'slide'} onRequestClose={onClose}>
       <SafeAreaView style={{ flex: 1, backgroundColor: t.bg }}>
-        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', padding: spacing.lg }}>
-          <AppText variant="title">Filter</AppText>
-          <Button title="Reset" variant="ghost" onPress={() => onChange(NO_FILTERS)} />
+        <View style={{ gap: spacing.md, paddingHorizontal: spacing.lg, paddingTop: spacing.lg }}>
+          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+            <AppText variant="title" header>Filter</AppText>
+            <Button title="Reset" variant="ghost" onPress={() => onChange(NO_FILTERS)} />
+          </View>
+          <Rule />
         </View>
-        <ScrollView contentContainerStyle={{ padding: spacing.lg, gap: spacing.xl }}>
+        <ScrollView contentContainerStyle={{ padding: spacing.lg, paddingTop: spacing.xl, gap: spacing.xl }}>
           {group('Sort', SORTS.map((s) => <Chip key={s.key} label={s.label} selected={value.sort === s.key} onPress={() => set({ sort: s.key })} />))}
           {group('Show', (
             <>
@@ -79,9 +89,18 @@ export function ClosetFilters({
           {brands.length > 0 ? group('Brand', brands.map((b) => (
             <Chip key={b} label={b} selected={value.brand === b} onPress={() => set({ brand: value.brand === b ? null : b })} />
           ))) : null}
+          {materials.length > 0 ? group('Material', materials.map((m) => (
+            <Chip key={m} label={m} selected={value.material === m} onPress={() => set({ material: value.material === m ? null : m })} />
+          ))) : null}
+          {seasons.length > 0 ? group('Season', seasons.map((s) => (
+            <Chip key={s} label={s} selected={value.season === s} onPress={() => set({ season: value.season === s ? null : s })} />
+          ))) : null}
         </ScrollView>
-        <View style={{ padding: spacing.lg }}>
-          <Button title="Show garments" onPress={onClose} />
+        <View style={{ backgroundColor: t.bg }}>
+          <Rule />
+          <View style={{ padding: spacing.lg }}>
+            <Button title="Show garments" onPress={onClose} />
+          </View>
         </View>
       </SafeAreaView>
     </Modal>

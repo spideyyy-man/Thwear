@@ -7,6 +7,13 @@
 import type { ValidationResult } from '../outfits/validation';
 import type { GarmentAttributes } from './repository';
 import type { Garment, GarmentUpdate } from './types';
+import {
+  centsToPriceText,
+  isIsoDate,
+  isValidCurrencyText,
+  normalizeCurrency,
+  parsePriceToCents,
+} from './money';
 
 /** The editable form state, as the screen holds it (text inputs are strings). */
 export interface GarmentEditForm {
@@ -19,6 +26,12 @@ export interface GarmentEditForm {
   brand: string;
   material: string;
   season: string;
+  /** 'YYYY-MM-DD' or '' when unset. */
+  purchaseDate: string;
+  /** Typed as text ("49.99") so a partially-typed value is never lost. */
+  purchasePrice: string;
+  /** ISO 4217 code or ''. */
+  currency: string;
 }
 
 export interface GarmentEditChanges {
@@ -38,6 +51,9 @@ export function garmentEditForm(g: Garment, attrs: GarmentAttributes): GarmentEd
     brand: attrs.brand ?? '',
     material: attrs.material ?? '',
     season: attrs.season ?? '',
+    purchaseDate: g.purchase_date ?? '',
+    purchasePrice: centsToPriceText(g.purchase_price_cents),
+    currency: g.purchase_currency ?? '',
   };
 }
 
@@ -54,16 +70,40 @@ export function garmentEditChanges(initial: GarmentEditForm, edited: GarmentEdit
   if (edited.brand !== initial.brand) attrs.brand = edited.brand.trim();
   if (edited.material !== initial.material) attrs.material = edited.material.trim();
   if (edited.season !== initial.season) attrs.season = edited.season.trim();
+
+  if (edited.purchaseDate !== initial.purchaseDate) {
+    const day = edited.purchaseDate.trim();
+    patch.purchase_date = day || null;
+  }
+  if (edited.purchasePrice !== initial.purchasePrice) {
+    const cents = parsePriceToCents(edited.purchasePrice);
+    // An invalid value is reported by validateGarmentEdit before this patch is ever applied; store
+    // nothing rather than a half-typed number.
+    patch.purchase_price_cents = typeof cents === 'number' ? cents : null;
+  }
+  if (edited.currency !== initial.currency) {
+    patch.purchase_currency = normalizeCurrency(edited.currency);
+  }
   return { patch, attrs };
 }
 
 /**
  * Edit validation checks only what changed: a legacy garment missing colour/category stays editable,
- * but a colour or category that is being changed cannot be cleared.
+ * but a colour or category that is being changed cannot be cleared. Purchase fields are optional,
+ * and when typed they must be valid.
  */
-export function validateGarmentEdit(changes: GarmentEditChanges): ValidationResult {
+export function validateGarmentEdit(changes: GarmentEditChanges, form: GarmentEditForm): ValidationResult {
   const errors: string[] = [];
   if ('class_id' in changes.patch && changes.patch.class_id == null) errors.push('Choose a category.');
   if ('color' in changes.patch && changes.patch.color == null) errors.push('Choose a colour.');
+  if ('purchase_date' in changes.patch && form.purchaseDate.trim() && !isIsoDate(form.purchaseDate)) {
+    errors.push('Enter the purchase date as YYYY-MM-DD.');
+  }
+  if ('purchase_price_cents' in changes.patch && parsePriceToCents(form.purchasePrice) === 'invalid') {
+    errors.push('Enter the purchase price as a number, e.g. 49.99.');
+  }
+  if ('purchase_currency' in changes.patch && !isValidCurrencyText(form.currency)) {
+    errors.push('Enter the currency as a three-letter code, e.g. USD.');
+  }
   return { ok: errors.length === 0, errors };
 }

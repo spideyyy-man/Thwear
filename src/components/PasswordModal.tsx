@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Modal, View } from 'react-native';
-import { AppText, Button, Card, TextField, useReducedMotion } from './ui';
+import { AppText, Button, Card, Rule, TextField, useReducedMotion } from './ui';
 import { spacing, useTheme } from '../theme';
 import { PASSWORD_MIN } from '../features/backup/crypto';
 
@@ -41,19 +41,26 @@ export function PasswordModal({
 
   return (
     <Modal visible={visible} transparent animationType={reducedMotion ? 'none' : 'fade'} onRequestClose={() => done(false)}>
-      <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.6)', justifyContent: 'center', padding: spacing.xl }}>
-        <Card style={{ gap: spacing.md }}>
-          <AppText variant="heading">{choosing ? 'Protect this backup' : 'Backup password'}</AppText>
+      <View style={{ flex: 1, backgroundColor: t.scrim, justifyContent: 'center', padding: spacing.xl }}>
+        <Card style={{ gap: spacing.md, width: '100%', maxWidth: 480, alignSelf: 'center' }}>
+          <View style={{ gap: spacing.sm }}>
+            <AppText variant="heading" header>{choosing ? 'Protect this backup' : 'Backup password'}</AppText>
+            <Rule />
+          </View>
           <AppText variant="caption" color={t.muted}>
             {choosing
               ? 'Optional. Without a password anyone with the file can see your photos. A forgotten password cannot be recovered.'
               : 'This backup is password protected.'}
           </AppText>
-          <TextField secure label="Password" value={first} onChangeText={setFirst} placeholder={choosing ? 'Password (optional)' : 'Password'} autoFocus />
-          {choosing && first ? <TextField secure label="Repeat password" value={second} onChangeText={setSecond} placeholder="Repeat password" /> : null}
-          {problem ? <AppText variant="caption" color={t.warn}>{problem}</AppText> : null}
-          <Button title={choosing && !first ? 'Back up without password' : 'Continue'} disabled={!!problem || (!choosing && !first)} onPress={() => done(true)} />
-          <Button title="Cancel" variant="ghost" onPress={() => done(false)} />
+          <View style={{ gap: spacing.sm }}>
+            <TextField secure label="Password" value={first} onChangeText={setFirst} placeholder={choosing ? 'Password (optional)' : 'Password'} autoFocus />
+            {choosing && first ? <TextField secure label="Repeat password" value={second} onChangeText={setSecond} placeholder="Repeat password" /> : null}
+            {problem ? <AppText variant="caption" color={t.warn}>{problem}</AppText> : null}
+          </View>
+          <View style={{ gap: spacing.sm }}>
+            <Button title={choosing && !first ? 'Back up without password' : 'Continue'} disabled={!!problem || (!choosing && !first)} onPress={() => done(true)} />
+            <Button title="Cancel" variant="ghost" onPress={() => done(false)} />
+          </View>
         </Card>
       </View>
     </Modal>

@@ -1,5 +1,11 @@
 import type { SQLiteDB } from '../../db/port';
-import type { IngestionListItem, IngestionRecord, NewIngestionRecord } from './types';
+import {
+  LEGACY_INGESTION_PROVIDER,
+  LEGACY_INGESTION_STATUS,
+  type IngestionListItem,
+  type IngestionRecord,
+  type NewIngestionRecord,
+} from './types';
 
 /** Persistence for ingestion records. Duplicate prevention is enforced by the content_hash UNIQUE index. */
 export class IngestionRepository {
@@ -15,7 +21,9 @@ export class IngestionRepository {
       [
         r.id, r.image_id, r.source, r.original_path, r.content_hash,
         r.width ?? null, r.height ?? null, r.bytes ?? null,
-        r.detection_provider, r.detection_status, r.note ?? null, r.created_at,
+        r.detection_provider ?? LEGACY_INGESTION_PROVIDER,
+        r.detection_status ?? LEGACY_INGESTION_STATUS,
+        r.note ?? null, r.created_at,
       ],
     );
     return res.changes > 0;
@@ -68,22 +76,6 @@ export class IngestionRepository {
       'SELECT COALESCE(SUM(bytes), 0) AS n FROM ingestion_records',
     );
     return row?.n ?? 0;
-  }
-
-  async countByStatus(): Promise<Record<string, number>> {
-    const rows = await this.db.getAllAsync<{ detection_status: string; n: number }>(
-      'SELECT detection_status, COUNT(*) AS n FROM ingestion_records GROUP BY detection_status',
-    );
-    const out: Record<string, number> = {};
-    for (const r of rows) out[r.detection_status] = r.n;
-    return out;
-  }
-
-  async updateStatus(id: string, status: string, provider: string): Promise<void> {
-    await this.db.runAsync(
-      'UPDATE ingestion_records SET detection_status = ?, detection_provider = ? WHERE id = ?',
-      [status, provider, id],
-    );
   }
 
   /** Number of garments created from (and still referencing) this imported photo. */

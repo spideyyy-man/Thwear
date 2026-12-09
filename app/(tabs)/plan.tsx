@@ -4,11 +4,11 @@ import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useDb } from '../../src/providers/DatabaseProvider';
-import { AppText, Button, Card, LoadingView, Screen, ScreenHeader, SectionHeader, TextField } from '../../src/components/ui';
+import { AppText, Button, Card, LoadingView, Rule, Screen, ScreenHeader, SectionHeader, TextField } from '../../src/components/ui';
 import { LoadError, confirmDestructive, useAction, useLoad } from '../../src/components/screen-helpers';
 import { PressableScale } from '../../src/components/motion';
 import { useReducedMotion } from '../../src/components/ui';
-import { radius, spacing, useTheme } from '../../src/theme';
+import { numeric, radius, spacing, useTheme } from '../../src/theme';
 import { addDays, formatDay, fromDateKey, toDateKey, weekOf } from '../../src/features/planner/dates';
 import { nowIso } from '../../src/services/ids';
 
@@ -60,20 +60,25 @@ export default function PlanScreen() {
   function pick(outfitId: string) {
     const mode = choosing;
     setChoosing(null);
-    void change(() => (mode === 'worn' ? planner.markWorn(day, outfitId, wear?.note ?? null, nowIso()) : planner.setPlan(day, outfitId, nowIso())));
+    void change(() =>
+      mode === 'worn'
+        ? planner.markWorn(day, outfitId, wear?.note ?? null, nowIso(), { replace: true })
+        : planner.setPlan(day, outfitId, nowIso()),
+    );
   }
 
   return (
     <Screen scroll>
-      <ScreenHeader title="Plan" action={day !== today ? <Button title="Today" variant="ghost" onPress={() => select(today)} /> : undefined} />
+      <ScreenHeader rule title="Plan" action={day !== today ? <Button title="Today" variant="ghost" onPress={() => select(today)} /> : undefined} />
 
-      <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-        <Button title="‹ Week" variant="ghost" onPress={() => select(addDays(day, -7))} />
-        <AppText variant="label" color={t.muted}>{formatDay(from)} – {formatDay(to)}</AppText>
-        <Button title="Week ›" variant="ghost" onPress={() => select(addDays(day, 7))} />
-      </View>
+      <View style={{ gap: spacing.md }}>
+        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+          <Button title="‹ Week" variant="ghost" onPress={() => select(addDays(day, -7))} />
+          <AppText variant="label" color={t.muted} style={numeric}>{formatDay(from)} – {formatDay(to)}</AppText>
+          <Button title="Week ›" variant="ghost" onPress={() => select(addDays(day, 7))} />
+        </View>
 
-      <View style={{ flexDirection: 'row', gap: spacing.xs }}>
+        <View style={{ flexDirection: 'row', gap: spacing.xs }}>
         {week.map((d) => {
           const p = data.plans.find((x) => x.date === d);
           const w = data.wears.find((x) => x.date === d);
@@ -103,6 +108,7 @@ export default function PlanScreen() {
             </Pressable>
           );
         })}
+        </View>
       </View>
 
       {data.all.length === 0 ? (
@@ -114,6 +120,7 @@ export default function PlanScreen() {
         <>
           <Card style={{ gap: spacing.md }}>
             <SectionHeader title={`Planned · ${formatDay(day)}`} />
+            <Rule />
             <AppText variant="body" color={plan ? t.text : t.muted}>{plan?.outfit_name ?? 'Nothing planned'}</AppText>
             <View style={{ flexDirection: 'row', gap: spacing.sm }}>
               <Button title={plan ? 'Change' : 'Choose outfit'} variant="secondary" disabled={busy} onPress={() => setChoosing('plan')} style={{ flex: 1 }} />
@@ -128,6 +135,7 @@ export default function PlanScreen() {
 
           <Card style={{ gap: spacing.md }}>
             <SectionHeader title="Worn" />
+            <Rule />
             {!past ? (
               <AppText variant="body" color={t.muted}>You can record this once the day arrives.</AppText>
             ) : wear ? (
@@ -160,25 +168,33 @@ export default function PlanScreen() {
         </>
       )}
 
-      <Card style={{ gap: spacing.sm }}>
+      <Card style={{ paddingVertical: spacing.lg }}>
         <SectionHeader title="Recent wear history" />
+        <View style={{ marginTop: spacing.sm }}>
         {data.history.length === 0 ? (
           <AppText variant="body" color={t.muted}>Days you mark as worn appear here.</AppText>
         ) : (
-          data.history.map((w) => (
-            <Pressable key={w.id} onPress={() => select(w.date)} accessibilityRole="button" style={{ paddingVertical: spacing.sm }}>
-              <AppText variant="body">{formatDay(w.date)} · {w.outfit_name}</AppText>
-              {w.note ? <AppText variant="caption" color={t.muted}>{w.note}</AppText> : null}
-            </Pressable>
+          data.history.map((w, i) => (
+            <View key={w.id}>
+              {i > 0 ? <Rule /> : null}
+              <Pressable onPress={() => select(w.date)} accessibilityRole="button" style={{ paddingVertical: spacing.md }}>
+                <AppText variant="body" style={numeric}>{formatDay(w.date)} · {w.outfit_name}</AppText>
+                {w.note ? <AppText variant="caption" color={t.muted}>{w.note}</AppText> : null}
+              </Pressable>
+            </View>
           ))
         )}
+        </View>
       </Card>
 
       <Modal visible={choosing != null} animationType={reducedMotion ? 'none' : 'slide'} onRequestClose={() => setChoosing(null)}>
         <SafeAreaView style={{ flex: 1, backgroundColor: t.bg }}>
-          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', padding: spacing.lg }}>
-            <AppText variant="title">Choose outfit</AppText>
-            <Button title="Close" variant="ghost" onPress={() => setChoosing(null)} />
+          <View style={{ gap: spacing.md, paddingHorizontal: spacing.lg, paddingTop: spacing.lg }}>
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+              <AppText variant="title" header>Choose outfit</AppText>
+              <Button title="Close" variant="ghost" onPress={() => setChoosing(null)} />
+            </View>
+            <Rule />
           </View>
           <FlatList
             data={data.all}
@@ -186,9 +202,12 @@ export default function PlanScreen() {
             contentContainerStyle={{ padding: spacing.lg, gap: spacing.sm }}
             renderItem={({ item: o }) => (
               <PressableScale onPress={() => pick(o.id)} accessibilityRole="button">
-                <Card>
-                  <AppText variant="heading">{o.name}</AppText>
-                  {o.occasion ? <AppText variant="caption" color={t.muted}>{o.occasion}</AppText> : null}
+                <Card style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.md }}>
+                  <View style={{ flex: 1, gap: spacing.xxs }}>
+                    <AppText variant="heading">{o.name}</AppText>
+                    {o.occasion ? <AppText variant="caption" color={t.muted}>{o.occasion}</AppText> : null}
+                  </View>
+                  <Ionicons name="chevron-forward" size={16} color={t.faint} />
                 </Card>
               </PressableScale>
             )}

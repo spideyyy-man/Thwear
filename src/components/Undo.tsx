@@ -71,8 +71,8 @@ export function UndoProvider({ children }: { children: React.ReactNode }) {
             }}
           >
             <Text style={[type.body, { color: t.bg, flex: 1 }]} numberOfLines={2}>{shown.message}</Text>
-            <Pressable onPress={undo} accessibilityRole="button" style={{ paddingHorizontal: spacing.lg, paddingVertical: spacing.lg }}>
-              <Text style={[type.eyebrow, { color: t.bg, fontSize: 12 }]}>Undo</Text>
+            <Pressable onPress={undo} accessibilityRole="button" hitSlop={8} style={{ paddingHorizontal: spacing.lg, paddingVertical: spacing.lg }}>
+              <Text style={[type.label, { color: t.bg, fontWeight: '600' }]}>Undo</Text>
             </Pressable>
           </View>
         ) : null}
