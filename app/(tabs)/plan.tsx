@@ -1,25 +1,36 @@
 import React, { useCallback, useState } from 'react';
 import { FlatList, Modal, Pressable, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useDb } from '../../src/providers/DatabaseProvider';
 import { AppText, Button, Card, LoadingView, Rule, Screen, ScreenHeader, SectionHeader, TextField } from '../../src/components/ui';
+import { GarmentPicker } from '../../src/components/GarmentPicker';
 import { LoadError, confirmDestructive, useAction, useLoad } from '../../src/components/screen-helpers';
 import { PressableScale } from '../../src/components/motion';
 import { useReducedMotion } from '../../src/components/ui';
 import { numeric, radius, spacing, useTheme } from '../../src/theme';
 import { addDays, formatDay, fromDateKey, toDateKey, weekOf } from '../../src/features/planner/dates';
+import type { Garment } from '../../src/features/garments/types';
 import { nowIso } from '../../src/services/ids';
 
 export default function PlanScreen() {
   const t = useTheme();
   const router = useRouter();
-  const { planner, outfits } = useDb();
+  const { planner, outfits, garments } = useDb();
   const [today, setToday] = useState(() => toDateKey(new Date()));
-  const [day, setDay] = useState(today);
-  const [choosing, setChoosing] = useState<'plan' | 'worn' | null>(null);
+  const params = useLocalSearchParams<{ date?: string }>();
+  // A day can be opened from wear history; anything malformed falls back to today rather than blank.
+  const [day, setDay] = useState(() => {
+    const wanted = typeof params.date === 'string' ? params.date : null;
+    return wanted && /^\d{4}-\d{2}-\d{2}$/.test(wanted) ? wanted : toDateKey(new Date());
+  });
+  const [choosing, setChoosing] = useState<'plan' | 'worn' | 'adhoc' | null>(null);
   const [note, setNote] = useState<string | null>(null);
+  // Clothes logged without a saved outfit: the picker's own selection + note, loaded on first use.
+  const [picks, setPicks] = useState<string[]>([]);
+  const [adHocNote, setAdHocNote] = useState('');
+  const [allGarments, setAllGarments] = useState<Garment[] | null>(null);
   const { busy, run } = useAction();
   const reducedMotion = useReducedMotion();
   const week = weekOf(day);
@@ -66,6 +77,30 @@ export default function PlanScreen() {
         : planner.setPlan(day, outfitId, nowIso()),
     );
   }
+
+  /** Open the garment picker for a wear that has no saved outfit (garments load once). */
+  const openAdHoc = () =>
+    void run(async () => {
+      if (!allGarments) setAllGarments(await garments.query({ limit: -1 }));
+      setPicks([]);
+      setAdHocNote('');
+      setChoosing('adhoc');
+    }, 'Could not load your garments');
+
+  const togglePick = (id: string) =>
+    setPicks((p) => (p.includes(id) ? p.filter((x) => x !== id) : [...p, id]));
+
+  const logAdHoc = () =>
+    void run(async () => {
+      await planner.markWornGarments(day, picks, adHocNote.trim() || null, nowIso(), { replace: true });
+      setChoosing(null);
+      setPicks([]);
+      setAdHocNote('');
+      reload();
+    }, 'Could not save');
+
+  // With no saved outfits, logging individual clothes is the only way to record a wear.
+  const recordWorn = () => (data.all.length > 0 ? setChoosing('worn') : openAdHoc());
 
   return (
     <Screen scroll>
@@ -115,6 +150,7 @@ export default function PlanScreen() {
         <Card style={{ gap: spacing.md }}>
           <AppText variant="body" color={t.muted}>Create an outfit first, then plan it here.</AppText>
           <Button title="New outfit" onPress={() => router.push('/outfit/new')} />
+          <Button title="Or log what you wore without an outfit" variant="secondary" disabled={busy} onPress={openAdHoc} />
         </Card>
       ) : (
         <>
@@ -146,7 +182,7 @@ export default function PlanScreen() {
                   <Button title="Save note" disabled={busy} onPress={() => void change(() => planner.setNote(day, note))} />
                 ) : null}
                 <View style={{ flexDirection: 'row', gap: spacing.sm }}>
-                  <Button title="Wore something else" variant="secondary" disabled={busy} onPress={() => setChoosing('worn')} style={{ flex: 1 }} />
+                  <Button title="Wore something else" variant="secondary" disabled={busy} onPress={recordWorn} style={{ flex: 1 }} />
                   <Button
                     title="Not worn"
                     variant="ghost"
@@ -155,13 +191,17 @@ export default function PlanScreen() {
                     style={{ flex: 1 }}
                   />
                 </View>
+                {data.all.length > 0 ? (
+                  <Button title="Or log individual clothes" variant="ghost" disabled={busy} onPress={openAdHoc} />
+                ) : null}
               </>
             ) : (
               <View style={{ gap: spacing.sm }}>
                 {plan ? (
                   <Button title="Mark planned as worn" disabled={busy} onPress={() => void change(() => planner.markWorn(day, plan.outfit_id, null, nowIso()))} />
                 ) : null}
-                <Button title={plan ? 'Wore something else' : 'Record what I wore'} variant="secondary" disabled={busy} onPress={() => setChoosing('worn')} />
+                <Button title={plan ? 'Wore something else' : 'Record what I wore'} variant="secondary" disabled={busy} onPress={recordWorn} />
+                <Button title="Log individual clothes instead" variant="ghost" disabled={busy} onPress={openAdHoc} />
               </View>
             )}
           </Card>
@@ -187,7 +227,7 @@ export default function PlanScreen() {
         </View>
       </Card>
 
-      <Modal visible={choosing != null} animationType={reducedMotion ? 'none' : 'slide'} onRequestClose={() => setChoosing(null)}>
+      <Modal visible={choosing === 'plan' || choosing === 'worn'} animationType={reducedMotion ? 'none' : 'slide'} onRequestClose={() => setChoosing(null)}>
         <SafeAreaView style={{ flex: 1, backgroundColor: t.bg }}>
           <View style={{ gap: spacing.md, paddingHorizontal: spacing.lg, paddingTop: spacing.lg }}>
             <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
@@ -195,6 +235,7 @@ export default function PlanScreen() {
               <Button title="Close" variant="ghost" onPress={() => setChoosing(null)} />
             </View>
             <Rule />
+            <Button title="The clothes aren’t a saved outfit" variant="secondary" onPress={openAdHoc} />
           </View>
           <FlatList
             data={data.all}
@@ -214,6 +255,26 @@ export default function PlanScreen() {
           />
         </SafeAreaView>
       </Modal>
+
+      <GarmentPicker
+        visible={choosing === 'adhoc'}
+        garments={allGarments ?? []}
+        selected={picks}
+        onToggle={togglePick}
+        onClose={() => setChoosing(null)}
+        title="Log what you wore"
+        countLabel={(n) => (n === 0 ? 'Pick at least one garment' : `${n} chosen`)}
+        footer={
+          <View style={{ gap: spacing.sm }}>
+            <TextField label="Wear note" value={adHocNote} onChangeText={setAdHocNote} placeholder="Add a note (optional)" />
+            <Button
+              title={picks.length === 1 ? 'Log 1 garment' : `Log ${picks.length} garments`}
+              disabled={busy || picks.length === 0}
+              onPress={logAdHoc}
+            />
+          </View>
+        }
+      />
     </Screen>
   );
 }

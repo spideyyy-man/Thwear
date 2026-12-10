@@ -14,7 +14,8 @@ import { ClosetFilters, NO_FILTERS, filterCount, type Filters } from '../../src/
 import { Suggestions } from '../../src/components/Suggestions';
 import { useUndo } from '../../src/components/Undo';
 import { snapshotGarments } from '../../src/features/undo/snapshot';
-import { garmentLabel } from '../../src/features/garments/display';
+import { garmentLabel, laundryAgeDays } from '../../src/features/garments/display';
+import { dateKeyMonthsAgo } from '../../src/features/garments/money';
 import { ImageService } from '../../src/services/images';
 import { nowIso } from '../../src/services/ids';
 import { FadeIn, PressableScale, useEntrance } from '../../src/components/motion';
@@ -38,7 +39,21 @@ export default function ClosetScreen() {
 
   const fetcher = useCallback(async () => {
     const [items, options] = await Promise.all([
-      garments.query({ ...filters, search: query, macroId: filters.macro, limit: -1 }),
+      garments.query({
+        macroId: filters.macro,
+        color: filters.color,
+        brand: filters.brand,
+        material: filters.material,
+        season: filters.season,
+        availableOnly: filters.availableOnly,
+        favoritesOnly: filters.favoritesOnly,
+        laundryOnly: filters.laundryOnly,
+        neverWorn: filters.wear === 'never',
+        notWornSince: filters.wear === 'six-months' ? dateKeyMonthsAgo(6) : null,
+        sort: filters.sort,
+        search: query,
+        limit: -1,
+      }),
       garments.filterOptions(),
     ]);
     return { items, options };
@@ -208,6 +223,7 @@ export default function ClosetScreen() {
             const g = item;
             const on = !!selected?.has(g.id);
             const category = g.class_id ? prettyName(classById(g.class_id)?.name ?? 'unknown') : 'Uncategorised';
+            const laundryDays = g.in_laundry ? laundryAgeDays(g.laundry_since) : null;
             return (
               <FadeIn index={index} entrance={entrance} style={{ flex: 1 }}>
                 <PressableScale
@@ -221,7 +237,10 @@ export default function ClosetScreen() {
                     <GarmentThumb uri={g.image_path} style={{ borderRadius: 0 }} />
                     {g.available ? null : (
                       <View style={{ position: 'absolute', top: spacing.sm, left: spacing.sm }}>
-                        <Badge label={g.in_laundry ? 'In laundry' : 'Unavailable'} tone="warn" />
+                        <Badge
+                          label={g.in_laundry ? (laundryDays ? `In laundry · ${laundryDays}d` : 'In laundry') : 'Unavailable'}
+                          tone="warn"
+                        />
                       </View>
                     )}
                     {g.favorite && !on ? (

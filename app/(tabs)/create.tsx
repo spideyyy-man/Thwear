@@ -26,13 +26,16 @@ export default function OutfitsScreen() {
   const [search, setSearch] = useState('');
   const [occasion, setOccasion] = useState<string | null>(null);
   const [sort, setSort] = useState<OutfitSort>('updated');
+  const [archivedView, setArchivedView] = useState(false);
 
   const fetcher = useCallback(
     async () => ({
-      list: await outfits.listSummaries({ search, occasion, collectionId, sort }),
+      list: await outfits.listSummaries({
+        search, occasion, collectionId, sort, archived: archivedView ? 'archived' : 'active',
+      }),
       groups: await collections.list(),
     }),
-    [outfits, collections, search, occasion, collectionId, sort],
+    [outfits, collections, search, occasion, collectionId, sort, archivedView],
   );
   const { data, error, reload } = useLoad(fetcher);
   const entrance = useEntrance(data != null);
@@ -82,6 +85,10 @@ export default function OutfitsScreen() {
                 ) : null}
               </View>
             ) : null}
+            <AppText variant="eyebrow" color={t.muted}>Show</AppText>
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm }}>
+              <Chip label="Archived" selected={archivedView} onPress={() => setArchivedView(!archivedView)} />
+            </View>
             <AppText variant="eyebrow" color={t.muted}>Occasion and order</AppText>
             <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm }}>
               {OCCASIONS.map((o) => (
@@ -103,10 +110,18 @@ export default function OutfitsScreen() {
           ) : (
             <EmptyState
               icon="albums-outline"
-              title={filtered ? 'Nothing matches' : 'No outfits yet'}
-              message={filtered ? 'No outfits match this search.' : 'Combine two or more garments into an outfit you can plan and wear.'}
+              title={archivedView ? 'No archived outfits' : filtered ? 'Nothing matches' : 'No outfits yet'}
+              message={
+                archivedView
+                  ? 'Outfits you archive appear here, with their history kept.'
+                  : filtered
+                    ? 'No outfits match this search.'
+                    : 'Combine two or more garments into an outfit you can plan and wear.'
+              }
               action={
-                filtered ? (
+                archivedView ? (
+                  <Button title="Show outfits" variant="secondary" onPress={() => setArchivedView(false)} />
+                ) : filtered ? (
                   <Button title="Clear filters" variant="secondary" onPress={() => { setSearch(''); setOccasion(null); setCollectionId(null); }} />
                 ) : (
                   <Button title="Create your first outfit" onPress={() => router.push('/outfit/new')} />

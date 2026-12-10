@@ -1,5 +1,6 @@
 import type { SQLiteDB } from '../../db/port';
 import type { Garment } from '../garments/types';
+import { costPerWearCents } from '../garments/money';
 
 export type WornGarment = Garment & { wears: number };
 
@@ -88,7 +89,7 @@ export async function loadInsights(db: SQLiteDB, limit = 5): Promise<Insights> {
     })),
     costPerWear: pricedWorn.map((g) => ({
       ...g,
-      perWearCents: Math.round((g.purchase_price_cents ?? 0) / Math.max(1, g.wears)),
+      perWearCents: costPerWearCents(g.purchase_price_cents, g.wears) ?? 0,
     })),
   };
 }

@@ -10,7 +10,7 @@ pickers, system dialogs, theme switching and TalkBack have never run on a device
 | Check | Result |
 |---|---|
 | Typecheck | clean |
-| Tests | 165 data checks, 40 feature checks, 8 screen tests passed |
+| Tests | 270 data checks, 40 feature checks, 21 screen tests passed |
 | Android bundle | `npx expo export --platform android` succeeds |
 | Damaged backups (600 random truncations/bit flips) | each rejected, or read back identical |
 | Crafted photo path in a backup | rejected, nothing written |
@@ -27,6 +27,22 @@ pickers, system dialogs, theme switching and TalkBack have never run on a device
 - Migration v9 adds purchase date/price/currency; cost per wear and currency-separated spend in insights.
 - Closet filters gained material and season.
 - Wear records are protected by `WearConflictError`; nothing is auto-marked worn.
+- A "finish your import" queue adds garments to photos that were imported without one.
+- Garment details show wear count, last worn and cost per wear.
+- A wear can be logged from individual clothes without saving an outfit first.
+- The closet can filter to never-worn or not-worn-in-6-months garments and sort by least worn or cost per wear.
+- Outfits can carry a photo, and archiving replaces deleting so an outfit keeps its photo, plans and wear history.
+- A garment shows how many days it has been in the wash, on its screen and in the closet.
+- Search from Home finds garments and outfits in one place, reusing the existing queries.
+- Wear history browses every recorded day in pages, with the clothes worn and a jump into Plan.
+- Packing lists: name a trip, add clothes from the closet, tick them off with a progress bar; a garment
+  can be on several lists, deleting a list keeps the clothes and can be undone, and lists travel in backup.
+- Export the closet or the wear log as a CSV spreadsheet to a folder the user picks; records only, no
+  photos, with an Excel-safe UTF-8 BOM and correct quoting for commas, quotes and line breaks.
+- Share an outfit as plain text through the system share sheet (`Share.share`, built in); the photo is
+  never attached, so nothing leaves the phone by itself.
+- Home offers **Pack for <trip>** with how soon it starts and how much is packed, for a trip two weeks
+  out or under way, and hides it once everything is packed or the trip ends.
 - Backup gained merge restore and collision-safe folder stamps.
 - Home no longer double-promotes onboarding; accessibility labels and headings added.
 - Unused `query-string` removed, eliminating both high advisories.
@@ -45,12 +61,19 @@ pickers, system dialogs, theme switching and TalkBack have never run on a device
 1. Run the device checklist in `TESTING_AND_ACCEPTANCE.md`, backup and restore first, and confirm the
    editorial UI reads correctly in light and dark.
 2. No `eas.json` / build setup, and no signed release build has been made or tried.
-3. The work is uncommitted on `feature/manual-first`; it has not been committed, pushed or merged.
+3. Phases 0–10 are committed as `db2c8b7`; the feature work since (import queue, wear stats, ad-hoc
+   wear, closet wear filters, outfit photo/archive, laundry dates, global search, wear-history browse,
+   packing lists, CSV export, text share, trip reminder) is uncommitted on `feature/manual-first`. Nothing has been pushed or merged.
 
 ## Known limitations
 - Backups are encrypted only if a password is set; no ZIP64 (4 GB, 65,535 files).
 - Password key derivation and encryption run in JavaScript; speed on a phone is unmeasured.
-- Undo covers deleting garments and outfits, for 8 seconds.
+- Undo covers deleting garments, outfits and packing lists, for 8 seconds.
+- CSV export is checked at the logic and screen level; the Android folder picker and the written file
+  opening in a spreadsheet have not been tried on a device.
+- Sharing is text only by design; attaching the outfit photo needs a native module and a build.
+- There is no true home-screen widget. The trip reminder is an on-screen Home row, not a push
+  notification or a widget; both need a native module, a permission and an installable build.
 - One database connection: a write made while a transaction is open joins it. Screens block actions
   while busy, but nothing enforces this across screens.
 - Bulk brand and material are free text, so spellings can split filters.

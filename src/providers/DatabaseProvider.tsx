@@ -10,6 +10,7 @@ import { GarmentRepository } from '../features/garments/repository';
 import { OutfitRepository } from '../features/outfits/repository';
 import { PlannerRepository } from '../features/planner/repository';
 import { CollectionRepository } from '../features/collections/repository';
+import { PackingRepository } from '../features/packing/repository';
 import { rebaseImagePaths, unusedRestoreDirs } from '../features/backup/paths';
 import { PreferencesRepository } from '../features/preferences/repository';
 import { AppText, Button, LoadingView } from '../components/ui';
@@ -24,6 +25,7 @@ interface Db {
   prefs: PreferencesRepository;
   planner: PlannerRepository;
   collections: CollectionRepository;
+  packing: PackingRepository;
 }
 
 const Ctx = createContext<Db | null>(null);
@@ -59,6 +61,7 @@ export function DatabaseProvider({ children }: { children: React.ReactNode }) {
           prefs: new PreferencesRepository(db),
           planner: new PlannerRepository(db),
           collections: new CollectionRepository(db),
+          packing: new PackingRepository(db),
         });
       } catch (e) {
         if (active) setError(e instanceof Error ? e.message : String(e));

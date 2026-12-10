@@ -6,6 +6,9 @@ import { spacing, useTheme } from '../theme';
 import { MACRO_CATEGORIES, prettyName } from '../taxonomy/taxonomy';
 import type { GarmentSort } from '../features/garments/types';
 
+/** Wear-based browsing. `neverWorn` and `notWornIn` are mutually exclusive. */
+export type WearFilter = 'never' | 'six-months' | null;
+
 export interface Filters {
   macro: number | null;
   color: string | null;
@@ -16,21 +19,25 @@ export interface Filters {
   availableOnly: boolean;
   favoritesOnly: boolean;
   laundryOnly: boolean;
+  wear: WearFilter;
 }
 
 export const NO_FILTERS: Filters = {
   macro: null, color: null, brand: null, material: null, season: null, sort: 'recent',
-  availableOnly: false, favoritesOnly: false, laundryOnly: false,
+  availableOnly: false, favoritesOnly: false, laundryOnly: false, wear: null,
 };
 
 /** How many filters narrow the list (sorting does not). */
 export const filterCount = (f: Filters) =>
-  [f.macro != null, f.color, f.brand, f.material, f.season, f.availableOnly, f.favoritesOnly, f.laundryOnly].filter(Boolean).length;
+  [f.macro != null, f.color, f.brand, f.material, f.season, f.availableOnly, f.favoritesOnly, f.laundryOnly, f.wear]
+    .filter(Boolean).length;
 
 const SORTS: { key: GarmentSort; label: string }[] = [
   { key: 'recent', label: 'Recent' },
   { key: 'name', label: 'A–Z' },
   { key: 'category', label: 'Category' },
+  { key: 'least-worn', label: 'Least worn' },
+  { key: 'cost-per-wear', label: 'Cost per wear' },
 ];
 
 export function ClosetFilters({
@@ -78,6 +85,12 @@ export function ClosetFilters({
               <Chip label="Favourites" selected={value.favoritesOnly} onPress={() => set({ favoritesOnly: !value.favoritesOnly })} />
               <Chip label="Available" selected={value.availableOnly} onPress={() => set({ availableOnly: !value.availableOnly, laundryOnly: false })} />
               <Chip label="In laundry" selected={value.laundryOnly} onPress={() => set({ laundryOnly: !value.laundryOnly, availableOnly: false })} />
+            </>
+          ))}
+          {group('Wear', (
+            <>
+              <Chip label="Never worn" selected={value.wear === 'never'} onPress={() => set({ wear: value.wear === 'never' ? null : 'never' })} />
+              <Chip label="Not worn in 6 months" selected={value.wear === 'six-months'} onPress={() => set({ wear: value.wear === 'six-months' ? null : 'six-months' })} />
             </>
           ))}
           {group('Category', MACRO_CATEGORIES.map((m) => (

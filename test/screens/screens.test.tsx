@@ -1,6 +1,6 @@
 /** Screens rendered against a real (in-memory) database; only navigation and the provider are faked. */
 import React from 'react';
-import { Alert } from 'react-native';
+import { Alert, Share } from 'react-native';
 import { configure, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { NodeSqliteDB } from '../nodeSqliteAdapter';
@@ -12,13 +12,22 @@ import { IngestionRepository } from '../../src/features/ingestion/repository';
 import { PreferencesRepository } from '../../src/features/preferences/repository';
 import { PlannerRepository } from '../../src/features/planner/repository';
 import { CollectionRepository } from '../../src/features/collections/repository';
+import { PackingRepository } from '../../src/features/packing/repository';
 import { UndoProvider } from '../../src/components/Undo';
 import { flyToCloset, takeFlights } from '../../src/components/motion';
+import { toDateKey } from '../../src/features/planner/dates';
 import HomeScreen from '../../app/(tabs)/index';
 import ClosetScreen from '../../app/(tabs)/closet';
 import OutfitsScreen from '../../app/(tabs)/create';
 import PlanScreen from '../../app/(tabs)/plan';
 import GarmentScreen from '../../app/garment/[id]';
+import OutfitDetailScreen from '../../app/outfit/[id]';
+import SearchScreen from '../../app/search';
+import WearHistoryScreen from '../../app/history';
+import ImportQueueScreen from '../../app/ingest/queue';
+import ProfileScreen from '../../app/(tabs)/profile';
+import PackingIndexScreen from '../../app/packing/index';
+import PackingListScreen from '../../app/packing/[id]';
 
 // A loaded or slow machine can take well over the 1 s default to settle a screen.
 configure({ asyncUtilTimeout: 15000 });
@@ -28,6 +37,27 @@ let mockParams: Record<string, string> = {};
 let mockDb: Awaited<ReturnType<typeof makeDb>>;
 
 jest.mock('../../src/providers/DatabaseProvider', () => ({ useDb: () => mockDb }));
+// Export writes through the real file system and a folder picker; the screen only needs the result.
+const mockExportCsv = jest.fn();
+jest.mock('../../src/features/export/device', () => ({
+  exportCsv: (...args: unknown[]) => mockExportCsv(...args),
+}));
+// The backup path pulls in @noble's ESM crypto, which this Jest runner cannot load; Profile only
+// needs the buttons to render, so the device layer is stubbed.
+jest.mock('../../src/features/backup/device', () => ({
+  exportBackup: jest.fn(),
+  pickBackup: jest.fn(),
+  openBackup: jest.fn(),
+  addFromBackup: jest.fn(),
+  replaceWithBackup: jest.fn(),
+}));
+// The password modal imports the minimum length from the crypto module, which is ESM-only here.
+jest.mock('../../src/features/backup/crypto', () => ({
+  PASSWORD_MIN: 8,
+  isEncrypted: jest.fn(),
+  encryptingWriter: jest.fn(),
+  decryptingReader: jest.fn(),
+}));
 jest.mock('expo-router', () => {
   const { useEffect } = jest.requireActual('react');
   return {
@@ -52,6 +82,7 @@ async function makeDb() {
     prefs: new PreferencesRepository(db),
     planner: new PlannerRepository(db),
     collections: new CollectionRepository(db),
+    packing: new PackingRepository(db),
   };
 }
 
@@ -74,6 +105,7 @@ beforeEach(async () => {
   mockDb = await makeDb();
   mockParams = {};
   mockPush.mockClear();
+  mockExportCsv.mockReset();
 });
 
 test('home: an empty wardrobe leads with the empty state, not a duplicate guide', async () => {
@@ -93,6 +125,28 @@ test('home: with data it asks for a backup, and the guide can be hidden for good
   expect(await mockDb.prefs.get('guide_dismissed')).toBe('true');
 });
 
+/** A local calendar day shifted from today, for the trip the home screen should notice. */
+function dayKey(offset: number): string {
+  const d = new Date();
+  d.setDate(d.getDate() + offset);
+  return toDateKey(d);
+}
+
+test('home: a trip close enough to pack for is offered with its progress', async () => {
+  await addGarments();
+  await mockDb.packing.create('near', { name: 'Lisbon', start_date: dayKey(5), end_date: dayKey(9), note: '' }, NOW);
+  await mockDb.packing.add('near', ['g1', 'g2'], NOW);
+  await mockDb.packing.setPacked('near', 'g1', true);
+  await mockDb.packing.create('far', { name: 'Far', start_date: dayKey(60), end_date: '', note: '' }, NOW);
+  await mockDb.packing.create('past', { name: 'Past', start_date: dayKey(-10), end_date: dayKey(-8), note: '' }, NOW);
+
+  await show(<HomeScreen />);
+  expect(await screen.findByText('Pack for Lisbon')).toBeTruthy();
+  expect(screen.getByText('In 5 days \u00b7 1 of 2 packed')).toBeTruthy();
+  expect(screen.queryByText('Pack for Far')).toBeNull();
+  expect(screen.queryByText('Pack for Past')).toBeNull();
+});
+
 test('closet: search narrows the grid and filters open in one panel', async () => {
   await addGarments();
   await show(<ClosetScreen />);
@@ -103,16 +157,103 @@ test('closet: search narrows the grid and filters open in one panel', async () =
   expect(await screen.findByText('Show garments')).toBeTruthy();
 });
 
+test('closet: never-worn and long-unworn filters narrow the grid', async () => {
+  await addGarments();
+  // g1 was last worn years ago; g2 has never been worn.
+  await mockDb.outfits.create({ id: 'o1', name: 'Old', created_at: NOW, updated_at: NOW }, ['g1']);
+  await mockDb.planner.markWorn('2020-01-01', 'o1', null, NOW);
+  await show(<ClosetScreen />);
+  expect(await screen.findByText('2 garments')).toBeTruthy();
+
+  await fireEvent.press(screen.getByText('Filter'));
+  await fireEvent.press(await screen.findByText('Never worn'));
+  await fireEvent.press(screen.getByText('Show garments'));
+  expect(await screen.findByText('1 garment')).toBeTruthy();
+  expect(screen.queryByText('Oxford shirt')).toBeNull();
+
+  await fireEvent.press(screen.getByText('Filter (1)'));
+  await fireEvent.press(await screen.findByText('Never worn')); // turn off
+  await fireEvent.press(screen.getByText('Not worn in 6 months'));
+  await fireEvent.press(screen.getByText('Show garments'));
+  expect(await screen.findByText('2 garments')).toBeTruthy();
+});
+
+test('search: one query finds garments and outfits and opens either', async () => {
+  await addGarments();
+  await mockDb.outfits.create({ id: 'o1', name: 'Rainy day', notes: 'Oxford and jeans', created_at: NOW, updated_at: NOW }, ['g1']);
+  await show(<SearchScreen />);
+
+  // Empty query explains what can be searched rather than showing a blank screen.
+  expect(await screen.findByText('Find anything you own.')).toBeTruthy();
+
+  const field = screen.getByLabelText('Search your wardrobe');
+  await fireEvent.changeText(field, 'oxford');
+  // The shirt matches by name and the outfit by its notes.
+  expect(await screen.findByText('Oxford shirt')).toBeTruthy();
+  expect(await screen.findByText('Rainy day')).toBeTruthy();
+  expect(screen.queryByText('Black jeans')).toBeNull();
+
+  await fireEvent.changeText(field, 'rainy');
+  expect(await screen.findByText('Rainy day')).toBeTruthy();
+  expect(screen.queryByText('Oxford shirt')).toBeNull();
+  await fireEvent.press(screen.getByText('Rainy day'));
+  expect(mockPush).toHaveBeenCalledWith('/outfit/o1');
+
+  await fireEvent.changeText(field, 'zzz');
+  expect(await screen.findByText('Nothing matches')).toBeTruthy();
+});
+
+test('wear history: days list newest first with notes, and opening one goes to that day', async () => {
+  await addGarments();
+  await mockDb.outfits.create({ id: 'o1', name: 'Rainy day', created_at: NOW, updated_at: NOW }, ['g1']);
+  await mockDb.planner.markWorn('2026-01-02', 'o1', 'Cold morning', NOW);
+  await mockDb.planner.markWornGarments('2025-12-30', ['g2'], null, NOW);
+
+  await show(<WearHistoryScreen />);
+  expect(await screen.findByText('Rainy day')).toBeTruthy();
+  expect(screen.getByText('“Cold morning”')).toBeTruthy();
+  expect(screen.getByText('Black jeans')).toBeTruthy();
+  expect(screen.getByText('clothes')).toBeTruthy();
+  // Both days fit on one page, so the list says so instead of offering a dead button.
+  expect(screen.getByText('That is every day on record.')).toBeTruthy();
+
+  await fireEvent.press(screen.getByText('Rainy day'));
+  expect(mockPush).toHaveBeenCalledWith({ pathname: '/plan', params: { date: '2026-01-02' } });
+});
+
 test('garment: shows details first, then favourite and laundry are saved', async () => {
   await addGarments();
   mockParams = { id: 'g1' };
+  // A priced garment worn twice must read back its wear count, last-worn day and cost per wear.
+  await mockDb.db.runAsync('UPDATE garments SET purchase_price_cents = 9000, purchase_currency = ? WHERE id = ?', ['USD', 'g1']);
+  await mockDb.outfits.create({ id: 'o1', name: 'Daily', created_at: NOW, updated_at: NOW }, ['g1']);
+  await mockDb.planner.markWorn('2026-01-02', 'o1', null, NOW);
+  await mockDb.planner.markWorn('2026-01-04', 'o1', null, NOW);
   await show(<GarmentScreen />);
   expect(await screen.findByText('Oxford shirt')).toBeTruthy();
   expect(screen.queryByText('Save changes')).toBeNull();
+  expect(await screen.findByText('2 times')).toBeTruthy();
+  expect(screen.getByText('Last worn')).toBeTruthy();
+  expect(screen.getByText('45.00 USD')).toBeTruthy();
   await fireEvent.press(screen.getByLabelText('Add to favourites'));
   await waitFor(async () => expect((await mockDb.garments.getById('g1'))?.favorite).toBe(1));
   await fireEvent.press(await screen.findByText('In laundry'));
   await waitFor(async () => expect((await mockDb.garments.getById('g1'))?.available).toBe(0));
+});
+
+test('laundry: the garment screen and closet badge show how long it has been in the wash', async () => {
+  await addGarments();
+  const threeDaysAgo = new Date();
+  threeDaysAgo.setDate(threeDaysAgo.getDate() - 3);
+  await mockDb.garments.setLaundryMany(['g1'], threeDaysAgo.toISOString());
+
+  mockParams = { id: 'g1' };
+  await show(<GarmentScreen />);
+  expect(await screen.findByText(/^Since .* · 3 days$/)).toBeTruthy();
+  await screen.unmount();
+
+  await show(<ClosetScreen />);
+  expect(await screen.findByText('In laundry · 3d')).toBeTruthy();
 });
 
 test('garment: deleting offers undo, and undo brings it back', async () => {
@@ -135,6 +276,50 @@ test('outfits and plan: empty states explain what to do', async () => {
   expect(await screen.findByText('Create an outfit first, then plan it here.')).toBeTruthy();
 });
 
+test('outfits: archiving takes an outfit out of the list and it can be shown again', async () => {
+  await addGarments();
+  await mockDb.outfits.create({ id: 'o1', name: 'Weekday', created_at: NOW, updated_at: NOW }, ['g1', 'g2']);
+  await mockDb.outfits.archive('o1', NOW);
+
+  await show(<OutfitsScreen />);
+  expect(await screen.findByText('No outfits yet')).toBeTruthy();
+  expect(screen.queryByText('Weekday')).toBeNull();
+
+  await fireEvent.press(screen.getByText('Archived'));
+  expect(await screen.findByText('Weekday')).toBeTruthy();
+});
+
+test('outfit detail: an archived outfit badges itself and can be restored', async () => {
+  await addGarments();
+  await mockDb.outfits.create({ id: 'o1', name: 'Weekday', created_at: NOW, updated_at: NOW }, ['g1', 'g2']);
+  await mockDb.outfits.archive('o1', NOW);
+  mockParams = { id: 'o1' };
+
+  await show(<OutfitDetailScreen />);
+  expect(await screen.findByText('Archived')).toBeTruthy();
+  await fireEvent.press(screen.getByText('Restore to outfits'));
+  await waitFor(async () => expect((await mockDb.outfits.count())).toBe(1));
+  expect((await mockDb.outfits.getWithGarments('o1'))?.archived_at).toBeNull();
+});
+
+test('outfit detail: share sends the outfit as text, never the photo', async () => {
+  await addGarments();
+  await mockDb.outfits.create({ id: 'o1', name: 'Oxford day', occasion: 'Work', created_at: NOW, updated_at: NOW }, ['g1', 'g2']);
+  mockParams = { id: 'o1' };
+  const share = jest.spyOn(Share, 'share').mockResolvedValue({ action: Share.sharedAction });
+
+  await show(<OutfitDetailScreen />);
+  await fireEvent.press(await screen.findByText('Share outfit'));
+  await waitFor(() => expect(share).toHaveBeenCalled());
+
+  const call = share.mock.calls[0];
+  expect(call?.[0]).toEqual({
+    message: 'Oxford day\nOccasion: Work\n\n- Oxford shirt (Navy)\n- Black jeans (Navy)\n\nShared from thwear',
+  });
+  expect(call?.[1]).toEqual({ dialogTitle: 'Share outfit' });
+  share.mockRestore();
+});
+
 test('plan: choosing an outfit plans the day without marking it worn', async () => {
   await addGarments();
   await mockDb.outfits.create({ id: 'o1', name: 'Office', created_at: NOW, updated_at: NOW }, ['g1', 'g2']);
@@ -143,6 +328,122 @@ test('plan: choosing an outfit plans the day without marking it worn', async () 
   await fireEvent.press(await screen.findByText('Office'));
   await waitFor(async () => expect((await mockDb.planner.upcoming('2000-01-01')).length).toBe(1));
   expect(await mockDb.planner.history()).toEqual([]);
+});
+
+test('plan: individual clothes can be logged without a saved outfit', async () => {
+  await addGarments();
+  await show(<PlanScreen />);
+  // With no outfits saved, the empty state still offers the outfit-less path.
+  await fireEvent.press(await screen.findByText('Or log what you wore without an outfit'));
+  await fireEvent.press(await screen.findByLabelText('Oxford shirt'));
+  await fireEvent.press(await screen.findByLabelText('Black jeans'));
+  await fireEvent.press(await screen.findByText('Log 2 garments'));
+  await waitFor(async () => {
+    const [w] = await mockDb.planner.history();
+    expect(w).toMatchObject({ outfit_id: null, outfit_name: 'Oxford shirt + 1 more', note: null });
+  });
+  expect(await mockDb.db.getFirstAsync<{ n: number }>('SELECT COUNT(*) AS n FROM wear_log_garments')).toEqual({ n: 2 });
+});
+
+test('import queue: refuses a half-filled garment, then saves each photo and finishes', async () => {
+  await mockDb.ingestion.insert({ id: 'i1', image_id: 'img1', source: 'gallery', original_path: 'file:///one.jpg', content_hash: 'h1', created_at: NOW });
+  await mockDb.ingestion.insert({ id: 'i2', image_id: 'img2', source: 'camera', original_path: 'file:///two.jpg', content_hash: 'h2', created_at: '2026-01-02T00:00:00.000Z' });
+  const alert = jest.spyOn(Alert, 'alert');
+  await show(<ImportQueueScreen />);
+
+  // Oldest photo first, and only category + colour are required.
+  expect(await screen.findByText('Photo 1 of 2')).toBeTruthy();
+  await fireEvent.press(screen.getByText('Save and next'));
+  await waitFor(() => expect(alert.mock.calls[0]?.[0]).toBe('Almost there'));
+  expect((await mockDb.garments.query({})).length).toBe(0);
+
+  await fireEvent.press(screen.getByLabelText('Category: not selected'));
+  await fireEvent.press(await screen.findByText('T Shirt'));
+  await fireEvent.press(screen.getByLabelText('Navy'));
+  await fireEvent.press(screen.getByText('Save and next'));
+
+  // The garment references the import original without owning its bytes.
+  await waitFor(async () => {
+    const [g] = await mockDb.garments.query({});
+    expect(g).toMatchObject({ class_id: 101, color: 'Navy', ingestion_id: 'i1', image_path: 'file:///one.jpg', bytes: null });
+  });
+  expect(await screen.findByText('Photo 1 of 1')).toBeTruthy();
+  expect((await mockDb.ingestion.listWithoutGarment()).map((r) => r.id)).toEqual(['i2']);
+
+  // Clearing the last photo ends the queue; the form starts blank for each photo.
+  await fireEvent.press(screen.getByLabelText('Category: not selected'));
+  await fireEvent.press(await screen.findByText('Jeans'));
+  await fireEvent.press(screen.getByLabelText('Olive'));
+  await fireEvent.press(screen.getByText('Save garment'));
+  expect(await screen.findByText('Import finished')).toBeTruthy();
+  expect(await mockDb.ingestion.listWithoutGarment()).toEqual([]);
+  expect((await mockDb.garments.query({})).length).toBe(2);
+  alert.mockRestore();
+});
+
+test('packing: a trip list shows its dates and how much is packed, and opens', async () => {
+  await addGarments();
+  await mockDb.packing.create('trip', { name: 'Lisbon', start_date: '2026-05-01', end_date: '2026-05-04', note: '' }, NOW);
+  await mockDb.packing.add('trip', ['g1', 'g2'], NOW);
+  await mockDb.packing.setPacked('trip', 'g1', true);
+
+  await show(<PackingIndexScreen />);
+  expect(await screen.findByText('Lisbon')).toBeTruthy();
+  expect(screen.getByText(/1 of 2 packed/)).toBeTruthy();
+  await fireEvent.press(screen.getByText('Lisbon'));
+  expect(mockPush).toHaveBeenCalledWith('/packing/trip');
+});
+
+test('packing list: clothes are added and ticked, and deleting it can be undone', async () => {
+  await addGarments();
+  await mockDb.packing.create('trip', { name: 'Lisbon', start_date: '', end_date: '', note: '' }, NOW);
+  mockParams = { id: 'trip' };
+  await show(<PackingListScreen />);
+  expect(await screen.findByText('Lisbon')).toBeTruthy();
+  expect(await screen.findByText('No clothes on this list')).toBeTruthy();
+
+  // Add a garment from the closet through the picker.
+  await fireEvent.press(screen.getByText('Add clothes'));
+  await fireEvent.press(await screen.findByLabelText('Oxford shirt'));
+  await fireEvent.press(await screen.findByText('Add one to the list'));
+  await waitFor(async () => expect((await mockDb.packing.get('trip'))?.items.length).toBe(1));
+
+  // Ticking it writes through to the repository.
+  await fireEvent.press(await screen.findByLabelText('Mark Oxford shirt as packed'));
+  await waitFor(async () => expect((await mockDb.packing.get('trip'))?.items[0]?.packed).toBe(true));
+
+  // Deleting asks first; undo puts the list and its tick back.
+  const alert = jest.spyOn(Alert, 'alert').mockImplementation((_t, _m, buttons) => buttons?.[1]?.onPress?.());
+  await fireEvent.press(screen.getByText('Delete this list'));
+  await waitFor(async () => expect(await mockDb.packing.get('trip')).toBeNull());
+  await fireEvent.press(await screen.findByText('Undo'));
+  await waitFor(async () => {
+    const back = await mockDb.packing.get('trip');
+    expect([back?.items.length, back?.items[0]?.packed]).toEqual([1, true]);
+  });
+  alert.mockRestore();
+});
+
+test('profile: both exports are offered, and the chosen one reports what it saved', async () => {
+  await addGarments();
+  mockExportCsv.mockResolvedValueOnce({ name: 'wardrobe-garments-2026-01-01-00-00-00.csv', rows: 2 });
+  const alert = jest.spyOn(Alert, 'alert');
+  await show(<ProfileScreen />);
+
+  expect(await screen.findByText('Export garments (CSV)')).toBeTruthy();
+  expect(screen.getByText('Export wear log (CSV)')).toBeTruthy();
+
+  await fireEvent.press(screen.getByText('Export garments (CSV)'));
+  await waitFor(() => expect(mockExportCsv).toHaveBeenCalledWith(expect.anything(), 'garments'));
+  await waitFor(() => expect(alert.mock.calls[0]?.[0]).toBe('Export saved'));
+  expect(String(alert.mock.calls[0]?.[1])).toContain('2 garments');
+
+  // An empty log writes nothing and says so, rather than saving an empty file.
+  mockExportCsv.mockResolvedValueOnce({ name: '', rows: 0 });
+  await fireEvent.press(screen.getByText('Export wear log (CSV)'));
+  await waitFor(() => expect(mockExportCsv).toHaveBeenCalledWith(expect.anything(), 'wears'));
+  await waitFor(() => expect(alert.mock.calls[1]?.[0]).toBe('Nothing to export yet'));
+  alert.mockRestore();
 });
 
 test('fly-to-closet: queued adds are capped and play only once', () => {

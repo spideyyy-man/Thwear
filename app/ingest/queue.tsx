@@ -1,0 +1,237 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Alert, View } from 'react-native';
+import { Image } from 'expo-image';
+import { useFocusEffect, useRouter } from 'expo-router';
+import { useDb } from '../../src/providers/DatabaseProvider';
+import { AppText, Button, EmptyState, LoadingView, Rule, Screen, TextField } from '../../src/components/ui';
+import { ClassPicker } from '../../src/components/ClassPicker';
+import { ColorPicker } from '../../src/components/ColorPicker';
+import { Suggestions } from '../../src/components/Suggestions';
+import { LoadError, errorText, useLoad, useUnsavedGuard } from '../../src/components/screen-helpers';
+import { numeric, radius, spacing, useTheme } from '../../src/theme';
+import { newId, nowIso } from '../../src/services/ids';
+import { validateGarment } from '../../src/features/garments/validation';
+import type { IngestionListItem } from '../../src/features/ingestion/types';
+
+/**
+ * Finish-your-import queue: one imported photo at a time, with only the two fields a garment cannot
+ * be without (category and colour). Everything else is optional and can be filled in later from the
+ * garment itself, so a batch of photos is quick to clear instead of a full form each.
+ *
+ * The photo is REFERENCED, never copied: the garment points at the import original and links to its
+ * ingestion record, exactly as the single-photo flow does.
+ */
+export default function ImportQueueScreen() {
+  const t = useTheme();
+  const router = useRouter();
+  const { garments, ingestion } = useDb();
+
+  const [queue, setQueue] = useState<IngestionListItem[] | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [saved, setSaved] = useState(0);
+  const [saving, setSaving] = useState(false);
+
+  const [classId, setClassId] = useState<number | null>(null);
+  const [color, setColor] = useState('');
+  const [name, setName] = useState('');
+  const [brand, setBrand] = useState('');
+  const [material, setMaterial] = useState('');
+
+  const options = useLoad(useCallback(() => garments.filterOptions(), [garments]));
+
+  const load = useCallback(() => {
+    let active = true;
+    setLoadError(null);
+    ingestion.listWithoutGarment().then(
+      (rows) => {
+        if (active) setQueue(rows);
+      },
+      (e) => {
+        if (active) setLoadError(errorText(e));
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [ingestion]);
+
+  useFocusEffect(load);
+
+  const current = queue?.[0];
+  const currentId = current?.id;
+  const remaining = queue?.length ?? 0;
+
+  // A fresh photo starts with a blank form. Advances (save or skip) and focus reloads both land here.
+  useEffect(() => {
+    setClassId(null);
+    setColor('');
+    setName('');
+    setBrand('');
+    setMaterial('');
+  }, [currentId]);
+
+  const dirty = classId != null || [color, name, brand, material].some((v) => v.trim().length > 0);
+  // Guards the back button while a photo is half-filled. Saving never navigates — it advances the
+  // queue — so the guard is never bypassed and still protects the next photo.
+  useUnsavedGuard(dirty);
+
+  function next() {
+    // Rotate the current photo to the back of the queue: skipping is "not now", not "never".
+    setQueue((prev) => (prev && prev.length > 1 ? [...prev.slice(1), prev[0]!] : prev));
+  }
+
+  function skip() {
+    if (!dirty) {
+      next();
+      return;
+    }
+    Alert.alert('Skip this photo?', 'What you typed will not be saved.', [
+      { text: 'Keep editing', style: 'cancel' },
+      { text: 'Skip', style: 'destructive', onPress: next },
+    ]);
+  }
+
+  const savingRef = useRef(false);
+
+  async function save() {
+    if (!current || saving || savingRef.current) return;
+    const check = validateGarment({ hasPhoto: true, classId, color });
+    if (!check.ok) {
+      Alert.alert('Almost there', check.errors.join('\n'));
+      return;
+    }
+    savingRef.current = true;
+    setSaving(true);
+    try {
+      const ts = nowIso();
+      await garments.createWithAttributes(
+        {
+          id: newId(),
+          class_id: classId,
+          name: name.trim(),
+          color: color.trim(),
+          notes: null,
+          image_path: current.original_path,
+          ingestion_id: current.id,
+          // Referenced, not owned: the original's bytes stay counted against the ingestion record.
+          bytes: null,
+          available: 1,
+          purchase_date: null,
+          purchase_price_cents: null,
+          purchase_currency: null,
+          created_at: ts,
+          updated_at: ts,
+        },
+        { brand: brand.trim(), material: material.trim() },
+      );
+      setSaved((n) => n + 1);
+      setQueue((prev) => (prev ?? []).filter((r) => r.id !== current.id));
+      options.reload();
+    } catch (e) {
+      Alert.alert('Could not save', errorText(e));
+    } finally {
+      savingRef.current = false;
+      setSaving(false);
+    }
+  }
+
+  if (loadError) {
+    return (
+      <Screen>
+        <LoadError message={loadError} onRetry={load} />
+      </Screen>
+    );
+  }
+  if (queue === null) return <LoadingView />;
+
+  if (!current) {
+    return (
+      <Screen>
+        <EmptyState
+          icon="checkmark-done-outline"
+          title={saved > 0 ? 'Import finished' : 'Nothing to add'}
+          message={
+            saved > 0
+              ? `${saved} garment${saved === 1 ? '' : 's'} added. Every imported photo now has a garment.`
+              : 'Every imported photo already has a garment in your closet.'
+          }
+          action={
+            <View style={{ gap: spacing.sm }}>
+              <Button title="Go to closet" onPress={() => router.replace('/closet')} />
+              <Button title="Add more photos" variant="secondary" onPress={() => router.replace('/ingest')} />
+            </View>
+          }
+        />
+      </Screen>
+    );
+  }
+
+  return (
+    <Screen scroll>
+      <View style={{ gap: spacing.sm }}>
+        <AppText variant="caption" color={t.muted} style={numeric}>
+          Photo 1 of {remaining}
+        </AppText>
+        <AppText variant="caption" color={t.muted}>
+          Category and colour are all a garment needs. Add the rest later if you want.
+        </AppText>
+        <Rule />
+      </View>
+
+      <View style={{ borderWidth: 1, borderColor: t.border, borderRadius: radius.lg, overflow: 'hidden', backgroundColor: t.bgElevated }}>
+        <Image
+          source={{ uri: current.original_path }}
+          style={{ width: '100%', aspectRatio: 3 / 4, backgroundColor: t.bgElevated }}
+          contentFit="contain"
+        />
+      </View>
+
+      <View style={{ gap: spacing.lg }}>
+        <Field label="Category">
+          <ClassPicker value={classId} onChange={setClassId} />
+        </Field>
+        <Field label="Colour">
+          <ColorPicker value={color} onChange={setColor} />
+          <TextField value={color} onChangeText={setColor} placeholder="Or type a custom colour" />
+        </Field>
+        <Field label="Name">
+          <TextField value={name} onChangeText={setName} placeholder="Optional, e.g. Navy Oxford Shirt" />
+        </Field>
+        <Field label="Brand">
+          <TextField value={brand} onChangeText={setBrand} placeholder="Optional" />
+          <Suggestions value={brand} options={options.data?.brands ?? []} onPick={setBrand} />
+        </Field>
+        <Field label="Material">
+          <TextField value={material} onChangeText={setMaterial} placeholder="Optional" />
+          <Suggestions value={material} options={options.data?.materials ?? []} onPick={setMaterial} />
+        </Field>
+      </View>
+
+      <View style={{ gap: spacing.sm, marginTop: spacing.xs }}>
+        <Button
+          title={remaining > 1 ? 'Save and next' : 'Save garment'}
+          onPress={() => void save()}
+          loading={saving}
+        />
+        {remaining > 1 ? (
+          <>
+            <Button title="Skip for now" variant="secondary" onPress={skip} disabled={saving} />
+            <AppText variant="caption" color={t.muted} style={{ textAlign: 'center' }}>
+              Skipping moves this photo to the end of the queue.
+            </AppText>
+          </>
+        ) : null}
+      </View>
+    </Screen>
+  );
+}
+
+function Field({ label, children }: { label: string; children: React.ReactNode }) {
+  const t = useTheme();
+  return (
+    <View style={{ gap: spacing.sm }}>
+      <AppText variant="label" color={t.muted}>{label}</AppText>
+      {children}
+    </View>
+  );
+}

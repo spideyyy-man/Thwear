@@ -9,19 +9,28 @@ import { garmentLabel } from '../features/garments/display';
 import { classById, prettyName } from '../taxonomy/taxonomy';
 import type { Garment } from '../features/garments/types';
 
-/** Full-screen, virtualised, searchable garment chooser. */
+/**
+ * Full-screen, virtualised, searchable garment chooser. Used for outfits and, with a `footer`,
+ * for logging a wear without a saved outfit — the caller owns the confirm action.
+ */
 export function GarmentPicker({
   visible,
   garments,
   selected,
   onToggle,
   onClose,
+  title = 'Choose garments',
+  countLabel = (n) => `${n} in outfit`,
+  footer,
 }: {
   visible: boolean;
   garments: Garment[];
   selected: string[];
   onToggle: (id: string) => void;
   onClose: () => void;
+  title?: string;
+  countLabel?: (count: number) => string;
+  footer?: React.ReactNode;
 }) {
   const t = useTheme();
   const reducedMotion = useReducedMotion();
@@ -40,14 +49,15 @@ export function GarmentPicker({
       <SafeAreaView style={{ flex: 1, backgroundColor: t.bg }}>
         <View style={{ padding: spacing.lg, gap: spacing.sm }}>
           <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: spacing.md }}>
-            <AppText variant="title" header style={{ flex: 1 }}>Choose garments</AppText>
+            <AppText variant="title" header style={{ flex: 1 }}>{title}</AppText>
             <Button title="Done" onPress={onClose} />
           </View>
           <AppText variant="caption" color={t.muted} style={numeric}>
-            {selected.length} in outfit
+            {countLabel(selected.length)}
           </AppText>
           <Rule />
           <TextField value={q} onChangeText={setQ} placeholder="Search garments" />
+          {footer}
         </View>
         <FlatList
           data={shown}

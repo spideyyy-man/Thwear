@@ -39,6 +39,7 @@ function ThemedStack() {
       <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
       <Stack.Screen name="ingest/index" options={{ title: 'Add photos', presentation: 'modal', animation: move('slide_from_bottom') }} />
       <Stack.Screen name="ingest/camera" options={{ headerShown: false, presentation: 'fullScreenModal', animation: move('fade') }} />
+      <Stack.Screen name="ingest/queue" options={{ title: 'Finish adding' }} />
       <Stack.Screen name="ingest/history" options={{ title: 'Imported photos' }} />
       <Stack.Screen name="ingest/photo/[id]" options={{ title: 'Imported photo' }} />
       <Stack.Screen name="garment/new" options={{ title: 'New garment', presentation: 'modal', animation: move('slide_from_bottom') }} />
@@ -46,6 +47,11 @@ function ThemedStack() {
       <Stack.Screen name="outfit/new" options={{ title: 'New outfit', presentation: 'modal', animation: move('slide_from_bottom') }} />
       <Stack.Screen name="outfit/[id]" options={{ title: 'Outfit' }} />
       <Stack.Screen name="insights" options={{ title: 'Insights' }} />
+      <Stack.Screen name="search" options={{ title: 'Search' }} />
+      <Stack.Screen name="history" options={{ title: 'Wear history' }} />
+      <Stack.Screen name="packing/index" options={{ title: 'Packing' }} />
+      <Stack.Screen name="packing/new" options={{ title: 'New packing list', presentation: 'modal', animation: move('slide_from_bottom') }} />
+      <Stack.Screen name="packing/[id]" options={{ title: 'Packing list' }} />
     </Stack>
   );
 }

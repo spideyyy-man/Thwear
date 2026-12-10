@@ -34,6 +34,28 @@ export function formatMoney(cents: number | null, currency: string | null): stri
   return currency ? `${amount} ${currency}` : amount;
 }
 
+/**
+ * Cost per wear in integer cents, rounded once per wear. Null when the price is unknown or the
+ * garment has never been worn — dividing by zero wears would invent a number.
+ */
+export function costPerWearCents(priceCents: number | null, wears: number): number | null {
+  if (priceCents == null || wears < 1) return null;
+  return Math.round(priceCents / wears);
+}
+
+/**
+ * A local 'YYYY-MM-DD' day this many calendar months before `from`, clamped to the last day of the
+ * target month so 31 March minus one month lands on 28/29 February rather than spilling into March.
+ * Used by the closet's "not worn in six months" filter.
+ */
+export function dateKeyMonthsAgo(months: number, from: Date = new Date()): string {
+  const target = new Date(from.getFullYear(), from.getMonth() - months, 1, 12);
+  const lastDay = new Date(target.getFullYear(), target.getMonth() + 1, 0, 12).getDate();
+  target.setDate(Math.min(from.getDate(), lastDay));
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${target.getFullYear()}-${pad(target.getMonth() + 1)}-${pad(target.getDate())}`;
+}
+
 /** True for a real calendar day in 'YYYY-MM-DD' form. */
 export function isIsoDate(text: string): boolean {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text.trim());

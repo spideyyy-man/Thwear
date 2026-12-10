@@ -1,5 +1,7 @@
 import type { SQLiteDB } from '../../db/port';
 import { newId } from '../../services/ids';
+import { garmentLabel } from '../garments/display';
+import type { Garment } from '../garments/types';
 
 export interface Plan {
   date: string;
@@ -13,6 +15,12 @@ export interface Wear {
   outfit_id: string | null;
   outfit_name: string;
   note: string | null;
+}
+
+/** A recorded day with the clothes that were worn, for browsing the whole log. */
+export interface WearEntry extends Wear {
+  /** Up to five garments in the order they were logged, for thumbnails. */
+  garments: { id: string; image_path: string | null; class_id: number | null }[];
 }
 
 const PLANS = `SELECT p.date, p.outfit_id, o.name AS outfit_name FROM outfit_plans p
@@ -80,6 +88,58 @@ export class PlannerRepository {
     });
   }
 
+  /**
+   * Record a wear that did not come from a saved outfit: the entry has no outfit id and is named
+   * after the garments, so history still reads as clothes rather than "ad-hoc". The conflict rules
+   * match `markWorn`: repeating the same set and note is a no-op; anything else is refused unless
+   * `replace` is set, so a day's record is never silently overwritten.
+   */
+  async markWornGarments(
+    date: string,
+    garmentIds: string[],
+    note: string | null,
+    createdAt: string,
+    opts: { replace?: boolean } = {},
+  ): Promise<void> {
+    const ids = [...new Set(garmentIds)];
+    if (ids.length === 0) throw new Error('Choose at least one garment.');
+    const trimmed = note?.trim() || null;
+    await this.db.withTransactionAsync(async () => {
+      const marks = ids.map(() => '?').join(', ');
+      const rows = await this.db.getAllAsync<Pick<Garment, 'id' | 'name' | 'color' | 'class_id'>>(
+        `SELECT id, name, color, class_id FROM garments WHERE id IN (${marks})`,
+        ids,
+      );
+      if (rows.length !== ids.length) throw new Error('A garment no longer exists.');
+      const byId = new Map(rows.map((r) => [r.id, r]));
+      const ordered = ids.map((gid) => byId.get(gid)!);
+
+      const existing = await this.db.getFirstAsync<{ id: string; outfit_id: string | null; outfit_name: string; note: string | null }>(
+        'SELECT id, outfit_id, outfit_name, note FROM wear_log WHERE date = ?',
+        [date],
+      );
+      if (existing && !opts.replace) {
+        const prior = await this.db.getAllAsync<{ garment_id: string }>(
+          'SELECT garment_id FROM wear_log_garments WHERE wear_id = ?',
+          [existing.id],
+        );
+        const sameSet = prior.length === ids.length && ids.every((gid) => prior.some((p) => p.garment_id === gid));
+        if (existing.outfit_id === null && sameSet && existing.note === trimmed) return;
+        throw new WearConflictError(date, existing.outfit_name);
+      }
+
+      const id = newId();
+      await this.db.runAsync('DELETE FROM wear_log WHERE date = ?', [date]);
+      await this.db.runAsync(
+        'INSERT INTO wear_log (id, date, outfit_id, outfit_name, note, created_at) VALUES (?, ?, NULL, ?, ?, ?)',
+        [id, date, adHocWearName(ordered), trimmed, createdAt],
+      );
+      for (const gid of ids) {
+        await this.db.runAsync('INSERT INTO wear_log_garments (wear_id, garment_id) VALUES (?, ?)', [id, gid]);
+      }
+    });
+  }
+
   async unmarkWorn(date: string): Promise<void> {
     await this.db.runAsync('DELETE FROM wear_log WHERE date = ?', [date]);
   }
@@ -96,6 +156,46 @@ export class PlannerRepository {
   async history(limit = 30): Promise<Wear[]> {
     return this.db.getAllAsync<Wear>(`${WEARS} ORDER BY date DESC LIMIT ?`, [limit]);
   }
+
+  /**
+   * One page of the whole log, newest first, with the clothes worn that day so the history can show
+   * them without a query per row. Wear records snapshot their garments, so a day keeps reading the
+   * same after an outfit is edited or deleted.
+   */
+  async historyPage(limit = 20, offset = 0): Promise<WearEntry[]> {
+    const rows = await this.db.getAllAsync<Wear>(`${WEARS} ORDER BY date DESC LIMIT ? OFFSET ?`, [limit, offset]);
+    if (rows.length === 0) return [];
+    const marks = rows.map(() => '?').join(', ');
+    const worn = await this.db.getAllAsync<{
+      wear_id: string;
+      id: string;
+      image_path: string | null;
+      class_id: number | null;
+    }>(
+      `SELECT wg.wear_id, g.id, g.image_path, g.class_id
+         FROM wear_log_garments wg
+         JOIN garments g ON g.id = wg.garment_id
+        WHERE wg.wear_id IN (${marks})`,
+      rows.map((r) => r.id),
+    );
+    return rows.map((r) => ({
+      ...r,
+      garments: worn
+        .filter((w) => w.wear_id === r.id)
+        .slice(0, 5)
+        .map((w) => ({ id: w.id, image_path: w.image_path, class_id: w.class_id })),
+    }));
+  }
+}
+
+/**
+ * Readable name for an outfit-less wear, built from what was actually put on. One garment uses its
+ * own label; several keep the first and count the rest so a long list never floods the planner.
+ */
+function adHocWearName(garments: Pick<Garment, 'name' | 'color' | 'class_id'>[]): string {
+  const labels = garments.map(garmentLabel);
+  const first = labels[0] ?? 'Garment';
+  return labels.length === 1 ? first : `${first} + ${labels.length - 1} more`;
 }
 
 /** Thrown by {@link PlannerRepository.markWorn} when a day already has a different record. */

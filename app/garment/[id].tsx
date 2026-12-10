@@ -15,9 +15,10 @@ import { LoadError, confirmDestructive, useAction, useLoad, useUnsavedGuard } fr
 import { numeric, radius, spacing, useTheme } from '../../src/theme';
 import { newId, nowIso } from '../../src/services/ids';
 import { ImageService } from '../../src/services/images';
-import { garmentLabel } from '../../src/features/garments/display';
+import { garmentLabel, laundryAgeDays } from '../../src/features/garments/display';
+import { formatDay, toDateKey } from '../../src/features/planner/dates';
 import { garmentEditChanges, garmentEditForm, validateGarmentEdit, type GarmentEditForm } from '../../src/features/garments/edit';
-import { formatIsoDate, formatMoney } from '../../src/features/garments/money';
+import { costPerWearCents, formatIsoDate, formatMoney } from '../../src/features/garments/money';
 import { snapshotGarments } from '../../src/features/undo/snapshot';
 import { classById, prettyName } from '../../src/taxonomy/taxonomy';
 
@@ -34,11 +35,17 @@ export default function GarmentDetailScreen() {
 
   const fetcher = useCallback(async () => {
     const row = await garments.getById(id);
-    if (!row) return { row: null, attrs: {}, wears: 0, brands: [] as string[], materials: [] as string[] };
+    if (!row) return { row: null, attrs: {}, wears: 0, lastWorn: null as string | null, brands: [] as string[], materials: [] as string[] };
     const attrs = await garments.getAttributes(id);
-    const worn = await db.getFirstAsync<{ n: number }>('SELECT COUNT(*) AS n FROM wear_log_garments WHERE garment_id = ?', [id]);
+    const [worn, last] = await Promise.all([
+      db.getFirstAsync<{ n: number }>('SELECT COUNT(*) AS n FROM wear_log_garments WHERE garment_id = ?', [id]),
+      db.getFirstAsync<{ d: string | null }>(
+        'SELECT MAX(w.date) AS d FROM wear_log w JOIN wear_log_garments wg ON wg.wear_id = w.id WHERE wg.garment_id = ?',
+        [id],
+      ),
+    ]);
     const { brands, materials } = await garments.filterOptions();
-    return { row, attrs, wears: worn?.n ?? 0, brands, materials };
+    return { row, attrs, wears: worn?.n ?? 0, lastWorn: last?.d ?? null, brands, materials };
   }, [db, garments, id]);
   const { data, error, reload } = useLoad(fetcher);
 
@@ -161,12 +168,22 @@ export default function GarmentDetailScreen() {
     const setStatus = (next: typeof status) =>
       void change(() => (next === 'laundry' ? garments.setLaundryMany([id], nowIso()) : garments.setAvailable(id, next === 'available', nowIso())));
     const category = g.class_id ? prettyName(classById(g.class_id)?.name ?? 'unknown') : 'Uncategorised';
+    const perWear = costPerWearCents(g.purchase_price_cents, data.wears);
+    const laundryDays = laundryAgeDays(g.laundry_since);
+    const laundryText = g.in_laundry
+      ? g.laundry_since
+        ? `Since ${formatDay(toDateKey(new Date(g.laundry_since)))} · ${laundryDays ?? 0} day${laundryDays === 1 ? '' : 's'}`
+        : 'Yes'
+      : null;
     const details: [string, string | null | undefined][] = [
       ['Colour', g.color], ['Brand', attrs.brand], ['Material', attrs.material], ['Season', attrs.season],
       ['Bought', formatIsoDate(g.purchase_date)],
       ['Price', formatMoney(g.purchase_price_cents, g.purchase_currency)],
+      ['Worn', data.wears === 0 ? 'Never worn' : `${data.wears} time${data.wears === 1 ? '' : 's'}`],
+      ['Last worn', formatIsoDate(data.lastWorn)],
+      ['Cost per wear', perWear == null ? null : formatMoney(perWear, g.purchase_currency)],
+      ['In laundry', laundryText],
       ['Notes', g.notes],
-      ['Worn', `${data.wears} time${data.wears === 1 ? '' : 's'}`],
       ['Added', new Date(g.created_at).toLocaleDateString()],
       ['Updated', new Date(g.updated_at).toLocaleDateString()],
     ].filter(([, v]) => v) as [string, string][];

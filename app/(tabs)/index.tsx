@@ -1,4 +1,4 @@
-import React, { useCallback } from 'react';
+﻿import React, { useCallback } from 'react';
 import { Alert, Pressable, ScrollView, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
@@ -12,6 +12,8 @@ import { numeric, spacing, useTheme } from '../../src/theme';
 import { backupStatus } from '../../src/features/backup/reminder';
 import { formatDay, toDateKey } from '../../src/features/planner/dates';
 import { garmentLabel } from '../../src/features/garments/display';
+import { packedLabel } from '../../src/features/packing/display';
+import { tripReminder } from '../../src/features/packing/reminder';
 
 type IoniconName = React.ComponentProps<typeof Ionicons>['name'];
 
@@ -80,11 +82,11 @@ function NavRow({
 export default function HomeScreen() {
   const t = useTheme();
   const router = useRouter();
-  const { db, garments, ingestion, outfits, planner, prefs } = useDb();
+  const { db, garments, ingestion, outfits, planner, prefs, packing } = useDb();
 
   const fetcher = useCallback(async () => {
     const today = toDateKey(new Date());
-    const [total, imported, outfitCount, pending, recent, upcoming, worn] = await Promise.all([
+    const [total, imported, outfitCount, pending, recent, upcoming, worn, lists] = await Promise.all([
       garments.count(),
       ingestion.count(),
       outfits.count(),
@@ -92,6 +94,7 @@ export default function HomeScreen() {
       garments.list(8, 0),
       planner.upcoming(today, 4),
       planner.wornBetween(today, today),
+      packing.list(),
     ]);
     const days = await db.getFirstAsync<{ n: number }>('SELECT (SELECT COUNT(*) FROM outfit_plans) + (SELECT COUNT(*) FROM wear_log) AS n');
     const [dismissed, lastBackup] = await Promise.all([prefs.get('guide_dismissed'), prefs.get('last_backup_at')]);
@@ -107,8 +110,9 @@ export default function HomeScreen() {
       todayPlan: upcoming.find((p) => p.date === today),
       next: upcoming.find((p) => p.date > today),
       wornToday: worn[0],
+      lists,
     };
-  }, [db, garments, ingestion, outfits, planner, prefs]);
+  }, [db, garments, ingestion, outfits, planner, prefs, packing]);
   const { data, error, reload } = useLoad(fetcher);
 
   if (error) return <Screen><LoadError message={error} onRetry={reload} /></Screen>;
@@ -123,13 +127,14 @@ export default function HomeScreen() {
   // The empty state already leads with the same first steps, so showing both buries the main action.
   const showGuide = !isEmpty && !data.guideDismissed && steps.some((s) => !s.done);
   const backup = backupStatus(data.lastBackup, new Date(), !isEmpty);
+  const trip = tripReminder(data.lists, toDateKey(new Date()));
   const dateline = new Date().toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' });
   const todayTitle = data.wornToday
     ? `Wearing: ${data.wornToday.outfit_name}`
     : data.todayPlan
       ? `Today: ${data.todayPlan.outfit_name}`
       : 'Nothing planned today';
-  const todaySubtitle = data.next ? `Next: ${formatDay(data.next.date)} · ${data.next.outfit_name}` : 'Open the planner';
+  const todaySubtitle = data.next ? `Next: ${formatDay(data.next.date)} Â· ${data.next.outfit_name}` : 'Open the planner';
 
   return (
     <Screen scroll>
@@ -193,6 +198,17 @@ export default function HomeScreen() {
           <>
             <NavRow title={todayTitle} subtitle={todaySubtitle} icon="calendar-outline" onPress={() => router.push('/plan')} />
 
+            {trip ? (
+              <NavRow
+                title={`Pack for ${trip.list.name}`}
+                subtitle={`${trip.when} \u00b7 ${packedLabel(trip.list.packed_count, trip.list.item_count)}`}
+                icon="briefcase-outline"
+                onPress={() => router.push(`/packing/${trip.list.id}`)}
+              />
+            ) : null}
+
+            <NavRow title="Search" subtitle="Find a garment, an outfit, a colour or a brand" icon="search-outline" onPress={() => router.push('/search')} />
+
             <View style={{ flexDirection: 'row', gap: spacing.md }}>
               <StatTile value={data.total} label="Garments" />
               <StatTile value={data.outfitCount} label="Outfits" />
@@ -203,7 +219,7 @@ export default function HomeScreen() {
                 title="Finish adding your photos"
                 subtitle={`${data.pending} imported photo${data.pending === 1 ? '' : 's'} not in your closet yet.`}
                 icon="images-outline"
-                onPress={() => router.push('/ingest/history')}
+                onPress={() => router.push('/ingest/queue')}
               />
             ) : null}
 
@@ -221,6 +237,10 @@ export default function HomeScreen() {
             ) : null}
 
             <NavRow title="Insights" subtitle="What you own and what you actually wear" icon="bar-chart-outline" onPress={() => router.push('/insights')} />
+
+            <NavRow title="Wear history" subtitle="Every day you have recorded, with what you wore" icon="time-outline" onPress={() => router.push('/history')} />
+
+            <NavRow title="Packing" subtitle="Clothes to take on a trip, ticked off as you pack" icon="briefcase-outline" onPress={() => router.push('/packing')} />
 
             <View style={{ flexDirection: 'row', gap: spacing.md }}>
               <Button title="Add photos" onPress={() => router.push('/ingest')} style={{ flex: 1 }} />
