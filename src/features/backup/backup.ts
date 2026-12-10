@@ -13,17 +13,24 @@ const SCHEMA = Math.max(...MIGRATIONS.map((m) => m.version));
 export const BACKUP_TABLES = [
   'ingestion_records', 'garments', 'garment_attributes', 'image_metadata', 'outfits',
   'outfit_garments', 'outfit_plans', 'wear_log', 'wear_log_garments', 'collections', 'collection_outfits',
+  'packing_lists', 'packing_list_items',
   'preferences',
 ] as const;
 type Table = (typeof BACKUP_TABLES)[number];
 /** Tables added after format 1 shipped: a backup from an older schema legitimately lacks them. */
-const SINCE: Partial<Record<Table, number>> = { collections: 8, collection_outfits: 8 };
+const SINCE: Partial<Record<Table, number>> = {
+  collections: 8,
+  collection_outfits: 8,
+  packing_lists: 13,
+  packing_list_items: 13,
+};
 type Row = Record<string, SqlParam>;
 type Data = Record<Table, Row[]>;
 
 const PATH_COLUMNS: Partial<Record<Table, string>> = {
   ingestion_records: 'original_path',
   garments: 'image_path',
+  outfits: 'image_path',
   image_metadata: 'path',
 };
 const ASSET_NAME = /^assets\/[0-9]+\.[a-z0-9]{1,5}$/;
@@ -161,6 +168,7 @@ export async function inspectBackup(r: ByteReader): Promise<Inspected> {
 async function referencedPaths(db: SQLiteDB): Promise<string[]> {
   const rows = await db.getAllAsync<{ p: string }>(
     `SELECT image_path AS p FROM garments WHERE image_path IS NOT NULL
+     UNION SELECT image_path FROM outfits WHERE image_path IS NOT NULL
      UNION SELECT original_path FROM ingestion_records
      UNION SELECT path FROM image_metadata`,
   );
@@ -183,11 +191,11 @@ export async function mergeBackup(
   r: ByteReader,
   root: string,
   stamp: string,
-): Promise<{ garments: number; outfits: number; photos: number; wears: number }> {
+): Promise<{ garments: number; outfits: number; photos: number; wears: number; packingLists: number }> {
   const { manifest, data, entries } = await inspectBackup(r);
   const dir = `${root}restored-${stamp}/`;
   const resolve = (name: string) => dir + name.replace('/', '-');
-  const added = { garments: 0, outfits: 0, photos: 0, wears: 0 };
+  const added = { garments: 0, outfits: 0, photos: 0, wears: 0, packingLists: 0 };
   try {
     await files.makeDir(dir);
     for (const a of manifest.assets) await files.writeFile(resolve(a.name), await readZipEntry(r, entries.get(a.name)!));
@@ -258,6 +266,17 @@ export async function mergeBackup(
       }
       for (const row of data.wear_log_garments) {
         if (newWears.has(row.wear_id!) && (await has('garments', 'id', row.garment_id!))) await insert('wear_log_garments', row);
+      }
+      // A list that is already here keeps this device's version, ticks included.
+      const newPackingLists = new Set<SqlParam>();
+      for (const row of data.packing_lists) {
+        if (await has('packing_lists', 'id', row.id!)) continue;
+        await insert('packing_lists', row);
+        newPackingLists.add(row.id!);
+        added.packingLists++;
+      }
+      for (const row of data.packing_list_items) {
+        if (newPackingLists.has(row.list_id!) && (await has('garments', 'id', row.garment_id!))) await insert('packing_list_items', row);
       }
       for (const row of data.preferences) await insert('preferences', row);
     });

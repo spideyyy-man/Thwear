@@ -68,6 +68,20 @@ export class IngestionRepository {
   }
 
   /**
+   * The finish-your-import queue: every imported photo no garment has been made from yet, oldest
+   * first so a batch is worked through in the order it was photographed. `garment_count` is always 0
+   * here; the column is kept so rows have the same shape as {@link list}.
+   */
+  async listWithoutGarment(): Promise<IngestionListItem[]> {
+    return this.db.getAllAsync<IngestionListItem>(
+      `SELECT ir.*, 0 AS garment_count
+         FROM ingestion_records ir
+        WHERE NOT EXISTS (SELECT 1 FROM garments g WHERE g.ingestion_id = ir.id)
+        ORDER BY ir.created_at ASC, ir.id ASC`,
+    );
+  }
+
+  /**
    * Total bytes of all imported originals on disk. Ingestion records are never deleted, so this sum
    * tracks the import-originals folder exactly, as an O(1) query instead of a per-file stat walk.
    */

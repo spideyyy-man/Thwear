@@ -8,15 +8,23 @@ import { seedTaxonomy, MACRO_CATEGORIES, ALL_CLASSES } from '../src/taxonomy/tax
 import { IngestionRepository } from '../src/features/ingestion/repository';
 import { GarmentRepository } from '../src/features/garments/repository';
 import { OutfitRepository } from '../src/features/outfits/repository';
+import { PlannerRepository, WearConflictError } from '../src/features/planner/repository';
 import { PreferencesRepository } from '../src/features/preferences/repository';
+import { PackingRepository, type PackingList } from '../src/features/packing/repository';
+import { packingDates, tripDays, packedLabel } from '../src/features/packing/display';
+import { daysUntil, tripReminder, tripWhen } from '../src/features/packing/reminder';
+import { outfitShareText, shareItemLabel } from '../src/features/outfits/share';
+import { csvField, csvDocument } from '../src/features/export/csv';
+import { garmentsCsv, wearsCsv, GARMENT_HEADER, WEAR_HEADER } from '../src/features/export/export';
+import { ExportRepository } from '../src/features/export/repository';
 import { IngestionService } from '../src/features/ingestion/service';
 import type { ImageStore, ImportItem } from '../src/features/ingestion/service';
 import { LEGACY_INGESTION_PROVIDER, LEGACY_INGESTION_STATUS } from '../src/features/ingestion/types';
 import { validateOutfit } from '../src/features/outfits/validation';
 import { validateGarment } from '../src/features/garments/validation';
-import { garmentLabel } from '../src/features/garments/display';
+import { garmentLabel, laundryAgeDays } from '../src/features/garments/display';
 import { garmentEditChanges, garmentEditForm, validateGarmentEdit, type GarmentEditForm } from '../src/features/garments/edit';
-import { parsePriceToCents, centsToPriceText, formatMoney, isIsoDate, normalizeCurrency, isValidCurrencyText } from '../src/features/garments/money';
+import { parsePriceToCents, centsToPriceText, formatMoney, isIsoDate, normalizeCurrency, isValidCurrencyText, costPerWearCents, dateKeyMonthsAgo } from '../src/features/garments/money';
 import type { Garment } from '../src/features/garments/types';
 import { newId, nowIso } from '../src/services/ids';
 import { pushCapturedPhotos, drainCapturedPhotos, clearCapturedPhotos, pendingCaptureCount } from '../src/features/ingestion/cameraBuffer';
@@ -200,6 +208,89 @@ async function main() {
   const noImgId = newId();
   await gr.create({ id: noImgId, name: 'No image', created_at: nowIso(), updated_at: nowIso() });
   ok('removeWithImage returns null when the garment has no image', (await gr.removeWithImage(noImgId)).orphanImagePath === null);
+
+  // --- Outfit photos and archiving ---------------------------------------------
+  // An outfit photo is a file the outfit owns, so a replaced/removed/deleted photo is reported for
+  // cleanup unless another outfit shares it. Archiving hides an outfit without losing its photo,
+  // plans or wear history.
+  {
+    const odb = new NodeSqliteDB();
+    await migrate(odb);
+    await seedTaxonomy(odb);
+    const ogr = new GarmentRepository(odb);
+    const oor = new OutfitRepository(odb);
+    const opr = new PlannerRepository(odb);
+    const og1 = newId();
+    const og2 = newId();
+    await ogr.create({ id: og1, class_id: 101, name: 'Tee', created_at: nowIso(), updated_at: nowIso() });
+    await ogr.create({ id: og2, class_id: 201, name: 'Jeans', created_at: nowIso(), updated_at: nowIso() });
+    const a = newId();
+    const b = newId();
+    await oor.create({ id: a, name: 'Weekday', image_path: '/wardrobe/originals/a.jpg', created_at: nowIso(), updated_at: nowIso() }, [og1, og2]);
+    await oor.create({ id: b, name: 'Weekend', created_at: nowIso(), updated_at: nowIso() }, [og1, og2]);
+
+    ok('outfit photo: stored and read back', (await oor.getWithGarments(a))?.image_path === '/wardrobe/originals/a.jpg');
+    ok(
+      'outfit photo: replacing reports the old file',
+      (await oor.setImage(a, '/wardrobe/originals/a2.jpg', nowIso())).orphanImagePath === '/wardrobe/originals/a.jpg',
+    );
+    ok('outfit photo: clearing reports the file', (await oor.setImage(a, null, nowIso())).orphanImagePath === '/wardrobe/originals/a2.jpg');
+
+    await oor.setImage(a, '/shared.jpg', nowIso());
+    await oor.setImage(b, '/shared.jpg', nowIso());
+    ok('outfit photo: a shared file is kept while another outfit uses it', (await oor.setImage(a, null, nowIso())).orphanImagePath === null);
+    ok('outfit photo: the last reference reports the file', (await oor.setImage(b, null, nowIso())).orphanImagePath === '/shared.jpg');
+
+    await oor.setImage(a, '/kept.jpg', nowIso());
+    await opr.markWorn('2025-01-01', a, null, nowIso());
+    ok('outfit archive: the active list and count include it', (await oor.list()).length === 2 && (await oor.count()) === 2);
+    await oor.archive(a, nowIso());
+    ok('outfit archive: the default list and count hide it', !(await oor.list()).some((o) => o.id === a) && (await oor.count()) === 1);
+    ok('outfit archive: asking for archived finds it', (await oor.list(true)).some((o) => o.id === a));
+    ok(
+      'outfit archive: photo and wear history survive',
+      (await oor.getWithGarments(a))?.image_path === '/kept.jpg' && (await opr.history(-1)).some((w) => w.outfit_id === a),
+    );
+    ok('outfit archive: summaries can show archived only', (await oor.listSummaries({ archived: 'archived' })).map((o) => o.id).join() === a);
+    await oor.unarchive(a, nowIso());
+    ok('outfit archive: unarchive puts it back', (await oor.list()).some((o) => o.id === a) && (await oor.count()) === 2);
+
+    ok('outfit delete: the unshared photo is reported for cleanup', (await oor.removeWithImage(a)).orphanImagePath === '/kept.jpg');
+    ok('outfit delete: the outfit is gone', (await oor.getWithGarments(a)) === null);
+
+    // --- Laundry dates (migration v12) -----------------------------------------
+    // The wash timestamp is stamped once on entry, kept while it stays in laundry, and cleared on
+    // leaving. Age is whole local days so a daylight-saving change cannot add or remove one.
+    const ol = newId();
+    await ogr.create({ id: ol, class_id: 101, name: 'Wash me', created_at: nowIso(), updated_at: nowIso() });
+    ok('laundry: a fresh garment has no wash date', (await ogr.getById(ol))?.laundry_since === null);
+
+    const washIn = '2025-02-01T09:00:00.000Z';
+    await ogr.setLaundryMany([ol], washIn);
+    const afterIn = await ogr.getById(ol);
+    ok('laundry: going into the wash stamps the date', afterIn?.in_laundry === 1 && afterIn.laundry_since === washIn);
+
+    await ogr.setLaundryMany([ol], '2025-02-09T09:00:00.000Z');
+    ok('laundry: the first stamp is kept while it stays in the wash', (await ogr.getById(ol))?.laundry_since === washIn);
+
+    await ogr.setAvailable(ol, true, nowIso());
+    ok('laundry: marking it available clears the wash date', (await ogr.getById(ol))?.laundry_since === null);
+
+    await ogr.update(ol, { in_laundry: 1 }, '2025-02-03T09:00:00.000Z');
+    ok('laundry: updating into the wash stamps the date', (await ogr.getById(ol))?.laundry_since === '2025-02-03T09:00:00.000Z');
+    await ogr.update(ol, { in_laundry: 0, available: 1 }, nowIso());
+    ok('laundry: updating out of the wash clears the date', (await ogr.getById(ol))?.laundry_since === null);
+
+    ok('laundry age: unknown is null', laundryAgeDays(null) === null && laundryAgeDays('not a date') === null);
+    ok(
+      'laundry age: same day is 0',
+      laundryAgeDays(new Date(2025, 0, 5, 8).toISOString(), new Date(2025, 0, 5, 22)) === 0,
+    );
+    ok(
+      'laundry age: counted in local days across a daylight-saving change',
+      laundryAgeDays(new Date(2025, 2, 8, 12).toISOString(), new Date(2025, 2, 10, 12)) === 2,
+    );
+  }
 
   // --- Storage accounting (migration v2): summed from the DB, not a per-file filesystem walk. ---
   // Isolated DB so the sums are exact. Imported originals are owned by ingestion records (never
@@ -582,6 +673,150 @@ async function main() {
     ok('migration 9: a v8 wardrobe upgrades and keeps its garments', upgraded?.name === 'Old coat' && upgraded?.purchase_price_cents === null);
   }
 
+  // --- Per-garment wear stats: last worn + cost per wear ----------------------------------------
+  // The garment screen reads the same two facts a careful owner would: how many times it was worn,
+  // when that last was, and what each wear has cost so far. Nothing is estimated.
+  {
+    const sdb = new NodeSqliteDB();
+    await migrate(sdb);
+    await seedTaxonomy(sdb);
+    const sgr = new GarmentRepository(sdb);
+    const sor = new OutfitRepository(sdb);
+    const spr = new PlannerRepository(sdb);
+    const st = '2025-04-01T09:00:00.000Z';
+    const gid = newId();
+    await sgr.createWithAttributes(
+      { id: gid, class_id: 101, color: 'Navy', purchase_price_cents: 9000, purchase_currency: 'USD', created_at: st, updated_at: st },
+      {},
+    );
+    const oid = newId();
+    await sor.create({ id: oid, name: 'Daily', created_at: st, updated_at: st }, [gid]);
+
+    // Exactly the two reads the screen performs.
+    const stats = async () => {
+      const wears = await sdb.getFirstAsync<{ n: number }>('SELECT COUNT(*) AS n FROM wear_log_garments WHERE garment_id = ?', [gid]);
+      const last = await sdb.getFirstAsync<{ d: string | null }>(
+        'SELECT MAX(w.date) AS d FROM wear_log w JOIN wear_log_garments wg ON wg.wear_id = w.id WHERE wg.garment_id = ?',
+        [gid],
+      );
+      return { wears: wears?.n ?? 0, last: last?.d ?? null };
+    };
+
+    const empty = await stats();
+    ok('stats: an unworn garment has no wears and no last-worn day', empty.wears === 0 && empty.last === null);
+    ok('stats: an unworn garment has no cost per wear', costPerWearCents(9000, empty.wears) === null);
+
+    await spr.markWorn('2025-04-01', oid, null, st);
+    await spr.markWorn('2025-04-03', oid, null, st);
+    const worn = await stats();
+    ok('stats: two logged days count twice and report the newest date', worn.wears === 2 && worn.last === '2025-04-03');
+    ok('stats: cost per wear divides the price by the wear count', costPerWearCents(9000, worn.wears) === 4500);
+
+    ok('stats: cost per wear rounds to whole cents', costPerWearCents(4999, 3) === 1666 && costPerWearCents(100, 3) === 33);
+    ok('stats: cost per wear is unknown without a price or without wears', costPerWearCents(null, 2) === null && costPerWearCents(9000, 0) === null);
+  }
+
+  // --- Ad-hoc wear logging: no saved outfit required --------------------------------------------
+  // A wear can be recorded from individual garments. The row has no outfit id, is named from what
+  // was put on, and follows the same conflict rules as an outfit wear — a day is never overwritten
+  // silently, and a failed attempt leaves the previous record intact.
+  {
+    const adb = new NodeSqliteDB();
+    await migrate(adb);
+    await seedTaxonomy(adb);
+    const agr = new GarmentRepository(adb);
+    const apr = new PlannerRepository(adb);
+    const at = '2025-05-01T09:00:00.000Z';
+    const a = newId();
+    const b = newId();
+    await agr.createWithAttributes({ id: a, class_id: 101, color: 'Navy', created_at: at, updated_at: at }, {});
+    await agr.createWithAttributes({ id: b, class_id: 201, color: 'Black', created_at: at, updated_at: at }, {});
+
+    const read = async (date: string) => {
+      const w = await adb.getFirstAsync<{ id: string; outfit_id: string | null; outfit_name: string; note: string | null }>(
+        'SELECT id, outfit_id, outfit_name, note FROM wear_log WHERE date = ?',
+        [date],
+      );
+      if (!w) return null;
+      const gs = await adb.getAllAsync<{ garment_id: string }>('SELECT garment_id FROM wear_log_garments WHERE wear_id = ?', [w.id]);
+      return { ...w, garments: gs.map((g) => g.garment_id).sort() };
+    };
+
+    await apr.markWornGarments('2025-05-01', [a], null, at);
+    const one = await read('2025-05-01');
+    ok('adhoc: a wear without an outfit stores no outfit id', one?.outfit_id === null);
+    ok('adhoc: the wear is named after the garment', one?.outfit_name === 'Navy T Shirt');
+    ok('adhoc: the garment is linked to the wear', one?.garments.length === 1 && one?.garments[0] === a);
+    ok('adhoc: the wear appears in history', (await apr.history()).some((w) => w.date === '2025-05-01' && w.outfit_id === null));
+
+    await apr.markWornGarments('2025-05-01', [a], null, at);
+    ok('adhoc: repeating the same set and note changes nothing', (await read('2025-05-01'))?.id === one?.id);
+
+    let refused = false;
+    try {
+      await apr.markWornGarments('2025-05-01', [a, b], null, at);
+    } catch (e) {
+      refused = e instanceof WearConflictError;
+    }
+    const afterRefusal = await read('2025-05-01');
+    ok('adhoc: a different set is refused without replace', refused);
+    ok('adhoc: a refused write leaves the existing record untouched', afterRefusal?.id === one?.id && afterRefusal?.garments.length === 1);
+
+    await apr.markWornGarments('2025-05-01', [a, b], 'Cold day', at, { replace: true });
+    const two = await read('2025-05-01');
+    ok('adhoc: replace rewrites the day with both garments and the note', two?.garments.length === 2 && two?.note === 'Cold day' && two?.id !== one?.id);
+    ok('adhoc: several garments are named with a count', two?.outfit_name === 'Navy T Shirt + 1 more');
+    ok('adhoc: ad-hoc wears feed the garment wear count', (await adb.getFirstAsync<{ n: number }>('SELECT COUNT(*) AS n FROM wear_log_garments WHERE garment_id = ?', [b]))?.n === 1);
+
+    let emptyRefused = false;
+    try {
+      await apr.markWornGarments('2025-05-02', [], null, at);
+    } catch {
+      emptyRefused = true;
+    }
+    ok('adhoc: choosing no garments is refused', emptyRefused);
+
+    let missingRefused = false;
+    try {
+      await apr.markWornGarments('2025-05-02', [a, newId()], null, at);
+    } catch {
+      missingRefused = true;
+    }
+    ok('adhoc: a garment that no longer exists is refused', missingRefused);
+    ok('adhoc: a refused new day writes nothing', (await read('2025-05-02')) === null);
+  }
+
+  // --- Wear-history browsing: every day, in pages, with the clothes worn ------------------------
+  // The log is read newest first in pages so the history screen stays smooth on years of data, and
+  // each day carries the garments it was logged with.
+  {
+    const hdb = new NodeSqliteDB();
+    await migrate(hdb);
+    await seedTaxonomy(hdb);
+    const hgr = new GarmentRepository(hdb);
+    const hpr = new PlannerRepository(hdb);
+    const ht = '2025-06-01T09:00:00.000Z';
+    const hg = newId();
+    await hgr.createWithAttributes({ id: hg, class_id: 101, name: 'Linen shirt', created_at: ht, updated_at: ht }, {});
+    await hpr.markWornGarments('2025-06-01', [hg], null, ht);
+    await hpr.markWornGarments('2025-06-03', [hg], 'Warm', ht);
+    await hpr.markWornGarments('2025-05-30', [hg], null, ht);
+
+    const p1 = await hpr.historyPage(2, 0);
+    ok('history page: newest first', p1.map((w) => w.date).join(',') === '2025-06-03,2025-06-01');
+    ok('history page: each day carries the clothes worn', p1[0]?.garments.length === 1 && p1[0]?.garments[0]?.id === hg);
+    ok('history page: the note comes with the day', p1[0]?.note === 'Warm' && p1[1]?.note === null);
+
+    const p2 = await hpr.historyPage(2, 2);
+    ok('history page: older days follow on the next page', p2.length === 1 && p2[0]?.date === '2025-05-30');
+    ok('history page: past the end is empty', (await hpr.historyPage(2, 4)).length === 0);
+    const hg2 = newId();
+    await hgr.createWithAttributes({ id: hg2, class_id: 201, name: 'Denim', created_at: ht, updated_at: ht }, {});
+    await hpr.markWornGarments('2025-06-03', [hg2, hg], 'Warm', ht, { replace: true });
+    const replaced = await hpr.historyPage(1, 0);
+    ok('history page: a replaced day reports every garment worn', replaced[0]?.garments.length === 2 && replaced[0]?.garments.some((g) => g.id === hg2));
+  }
+
 
   // The single browse query must COMBINE filters (older code made search and category exclusive) and
   // honour the sort order, all in SQL so it scales. class_id 101 = t_shirt (macro 1 / upperwear),
@@ -609,6 +844,74 @@ async function main() {
     const byCat = await qgr.query({ sort: 'category' });
     ok('query: sort by category groups by parent category', byCat.length === 4);
     ok('query: limit/offset paginate', (await qgr.query({ limit: 2, offset: 0 })).length === 2 && (await qgr.query({ limit: 2, offset: 2 })).length === 2);
+  }
+
+  // --- Wear-aware browsing: never worn, not worn recently, least worn, cost per wear --------------
+  // These browse filters join wear history into the closet query. They must include garments that
+  // have no wear row at all, treat the boundary day as "worn", and never invent a cost per wear for
+  // garments that are unpriced or unworn.
+  {
+    const wdb = new NodeSqliteDB();
+    await migrate(wdb);
+    await seedTaxonomy(wdb);
+    const wgr = new GarmentRepository(wdb);
+    const wpr = new PlannerRepository(wdb);
+    const mk = async (id: string, name: string, classId: number, created: string, price: number | null = null) =>
+      wgr.create({
+        id, class_id: classId, name, created_at: created, updated_at: created,
+        purchase_price_cents: price, purchase_currency: price == null ? null : 'USD',
+      });
+    const never = newId(); // priced, never worn
+    const old = newId(); // worn twice in January, priced 2000 -> 1000/2
+    const fresh = newId(); // worn once in September, priced 9000 -> 9000/1
+    const edge = newId(); // worn exactly on the boundary day, priced 300 -> 300/1
+    const plain = newId(); // worn three times, never priced
+    await mk(never, 'Never Tee', 101, '2025-01-01T00:00:00.000Z', 5000);
+    await mk(old, 'Old Jeans', 201, '2025-01-02T00:00:00.000Z', 2000);
+    await mk(fresh, 'Fresh Coat', 301, '2025-01-03T00:00:00.000Z', 9000);
+    await mk(edge, 'Edge Shirt', 101, '2025-01-04T00:00:00.000Z', 300);
+    await mk(plain, 'Plain Tee', 101, '2025-01-05T00:00:00.000Z');
+
+    await wpr.markWornGarments('2025-01-10', [old], null, '2025-01-10T09:00:00.000Z');
+    await wpr.markWornGarments('2025-01-11', [old], null, '2025-01-11T09:00:00.000Z');
+    await wpr.markWornGarments('2025-09-01', [fresh], null, '2025-09-01T09:00:00.000Z');
+    await wpr.markWornGarments('2025-06-01', [edge], null, '2025-06-01T09:00:00.000Z');
+    await wpr.markWornGarments('2025-02-01', [plain], null, '2025-02-01T09:00:00.000Z');
+    await wpr.markWornGarments('2025-02-02', [plain], null, '2025-02-02T09:00:00.000Z');
+    await wpr.markWornGarments('2025-02-03', [plain], null, '2025-02-03T09:00:00.000Z');
+
+    const only = (await wgr.query({ neverWorn: true })).map((g) => g.id);
+    ok('wear-filter: never worn returns only garments with no wear row', only.length === 1 && only[0] === never);
+
+    const stale = (await wgr.query({ notWornSince: '2025-06-01' })).map((g) => g.id).sort();
+    ok(
+      'wear-filter: not worn since keeps older and never-worn garments',
+      stale.length === 3 && stale.includes(never) && stale.includes(old) && stale.includes(plain),
+    );
+    ok('wear-filter: a wear on the boundary day counts as recent', !stale.includes(edge) && !stale.includes(fresh));
+
+    const combos = await wgr.query({ notWornSince: '2025-06-01', macroId: 1 });
+    ok(
+      'wear-filter: a wear filter combines with a category filter',
+      combos.length === 2 && combos.every((g) => g.id === never || g.id === plain),
+    );
+
+    const least = await wgr.query({ sort: 'least-worn' });
+    ok('wear-sort: least worn starts with the never-worn garment', least[0]?.id === never);
+    ok('wear-sort: least worn ends with the most worn garment', least[least.length - 1]?.id === plain);
+    ok('wear-sort: least worn is ascending by wear count', least.findIndex((g) => g.id === old) < least.findIndex((g) => g.id === plain));
+
+    const cpw = await wgr.query({ sort: 'cost-per-wear' });
+    ok('wear-sort: cost per wear puts the worst value first', cpw[0]?.id === fresh && cpw[1]?.id === old && cpw[2]?.id === edge);
+    ok('wear-sort: unpriced and unworn garments sort last', cpw.slice(3).map((g) => g.id).sort().join() === [never, plain].sort().join());
+  }
+
+  // --- Month arithmetic behind the "not worn in six months" chip ---------------------------------
+  {
+    ok('months-ago: the day is kept when it exists in the target month', dateKeyMonthsAgo(1, new Date(2025, 4, 15)) === '2025-04-15');
+    ok('months-ago: the day clamps to the end of a shorter month', dateKeyMonthsAgo(1, new Date(2025, 2, 31)) === '2025-02-28');
+    ok('months-ago: the clamp respects a leap February', dateKeyMonthsAgo(1, new Date(2024, 2, 31)) === '2024-02-29');
+    ok('months-ago: six months crosses the year boundary', dateKeyMonthsAgo(6, new Date(2025, 2, 31)) === '2024-09-30');
   }
 
   // --- Imported-photo deletion rules (Phase 2) ------------------------------------------------
@@ -751,6 +1054,293 @@ async function main() {
     );
     const facets = await gr.filterOptions();
     ok('closet: filter options list materials and seasons', facets.materials.includes('Linen') && facets.seasons.includes('Summer'));
+    db.close();
+  }
+
+  // --- Packing lists (migration v13) ----------------------------------------------------------
+  // A list is a named trip with clothes and a tick per item. Removing either side removes the
+  // item row; the garments themselves are untouched by list operations.
+  {
+    const db = new NodeSqliteDB();
+    await migrate(db);
+    await seedTaxonomy(db);
+    const gr = new GarmentRepository(db);
+    const pk = new PackingRepository(db);
+    const tee = newId();
+    const jeans = newId();
+    const aTee = newId();
+    await gr.create({ id: tee, class_id: 101, name: 'Blue tee', created_at: nowIso(), updated_at: nowIso() });
+    await gr.create({ id: jeans, class_id: 201, name: 'Jeans', created_at: nowIso(), updated_at: nowIso() });
+    await gr.create({ id: aTee, class_id: 101, name: 'A tee', created_at: nowIso(), updated_at: nowIso() });
+
+    const trip = newId();
+    await pk.create(trip, { name: '  Lisbon  ', start_date: '2026-05-01', end_date: '2026-05-04', note: ' Rain ' }, '2026-04-01T09:00:00.000Z');
+    const lists = await pk.list();
+    ok(
+      'packing: a list keeps its fields, trimmed, with no items yet',
+      lists.length === 1 && lists[0]!.name === 'Lisbon' && lists[0]!.start_date === '2026-05-01' &&
+        lists[0]!.end_date === '2026-05-04' && lists[0]!.note === 'Rain' && lists[0]!.item_count === 0 &&
+        lists[0]!.packed_count === 0,
+    );
+
+    const undated = newId();
+    await pk.create(undated, { name: 'Weekend', start_date: '', end_date: '', note: '' }, '2026-04-02T09:00:00.000Z');
+    ok(
+      'packing: a list without dates stores none, and the newest is listed first',
+      (await pk.list()).map((l) => l.id).join() === [undated, trip].join() &&
+        (await pk.get(undated))?.list.start_date === null,
+    );
+
+    let badRange = false;
+    try {
+      await pk.create(newId(), { name: 'Backwards', start_date: '2026-05-10', end_date: '2026-05-01', note: '' }, nowIso());
+    } catch {
+      badRange = true;
+    }
+    ok('packing: a trip cannot end before it starts', badRange);
+
+    let noName = false;
+    try {
+      await pk.update(trip, { name: '   ', start_date: '', end_date: '', note: '' });
+    } catch {
+      noName = true;
+    }
+    ok('packing: an edit cannot empty the name, and a refused edit changes nothing', noName && (await pk.get(trip))?.list.name === 'Lisbon');
+
+    ok('packing: adding clothes reports how many were new', (await pk.add(trip, [tee, jeans], nowIso())) === 2);
+    ok('packing: adding the same garment twice adds nothing', (await pk.add(trip, [tee, tee], nowIso())) === 0);
+    let unknown = false;
+    try {
+      await pk.add(trip, [newId()], nowIso());
+    } catch {
+      unknown = true;
+    }
+    ok('packing: a garment that is not in the closet is refused', unknown);
+
+    const packed = await pk.get(trip);
+    ok(
+      'packing: items come back in closet order (class, then name)',
+      packed?.items.map((i) => i.garment_id).join() === [tee, jeans].join() &&
+        packed.list.item_count === 2,
+    );
+    ok(
+      'packing: an item carries what the row needs to draw',
+      packed?.items.find((i) => i.garment_id === tee)?.name === 'Blue tee' &&
+        packed.items.find((i) => i.garment_id === tee)?.class_id === 101,
+    );
+
+    await pk.setPacked(trip, tee, true);
+    ok('packing: ticking one item updates the count', (await pk.list()).find((l) => l.id === trip)?.packed_count === 1);
+    await pk.setPacked(trip, tee, false);
+    ok('packing: unticking takes the count back', (await pk.list()).find((l) => l.id === trip)?.packed_count === 0);
+    await pk.setAllPacked(trip, true);
+    ok('packing: tick all ticks every item', (await pk.get(trip))?.items.every((i) => i.packed) === true);
+
+    await pk.removeItem(trip, jeans);
+    ok('packing: taking a garment off leaves the others alone', (await pk.get(trip))?.items.length === 1);
+
+    const second = newId();
+    await pk.create(second, { name: 'Mountains', start_date: '', end_date: '', note: '' }, nowIso());
+    await pk.add(second, [tee], nowIso());
+    ok('packing: one garment can be on several lists at once', (await pk.get(second))?.items.length === 1 && (await pk.get(trip))?.items.length === 1);
+
+    await gr.remove(tee);
+    ok(
+      'packing: removing a garment takes it off every list',
+      (await pk.get(trip))?.items.length === 0 && (await pk.get(second))?.items.length === 0,
+    );
+
+    await pk.add(undated, [aTee], nowIso());
+    await pk.remove(undated);
+    ok(
+      'packing: deleting a list removes it and its items, and leaves the closet alone',
+      (await pk.get(undated)) === null &&
+        (await db.getFirstAsync<{ n: number }>('SELECT COUNT(*) AS n FROM packing_list_items WHERE list_id = ?', [undated]))?.n === 0 &&
+        (await gr.getById(aTee)) != null,
+    );
+
+    ok('packing dates: unset, one end, or a range', packingDates(null, null) === null && packingDates(null, '2026-05-03')?.startsWith('Until ') === true && packingDates('2026-05-01', null)?.startsWith('From ') === true);
+    ok('packing dates: a range covers the days inclusively', tripDays('2026-05-01', '2026-05-04') === 4);
+    ok('packing dates: a daylight-saving change adds no day', tripDays('2026-03-07', '2026-03-09') === 3);
+    ok('packing dates: half a range has no length', tripDays(null, '2026-05-04') === null && tripDays('2026-05-01', null) === null);
+    ok('packing progress: the label reads plainly', packedLabel(0, 0) === 'Nothing added yet' && packedLabel(1, 3) === '1 of 3 packed' && packedLabel(2, 2) === 'Everything is packed');
+
+    // --- Trip reminder (the home-screen nudge, no notifications) -----------------------------
+    const tripList = (over: Partial<PackingList>): PackingList => ({
+      id: 'list', name: 'Lisbon', start_date: null, end_date: null, note: null,
+      created_at: '2026-04-01T00:00:00.000Z', item_count: 0, packed_count: 0, ...over,
+    });
+
+    ok(
+      'trip reminder: the start day reads relative to today',
+      daysUntil('2026-05-10', '2026-05-04') === 6 &&
+        tripWhen('2026-05-04', '2026-05-04') === 'Today' &&
+        tripWhen('2026-05-05', '2026-05-04') === 'Tomorrow' &&
+        tripWhen('2026-05-09', '2026-05-04') === 'In 5 days' &&
+        tripWhen('2026-05-02', '2026-05-04') === 'Started 2 days ago' &&
+        tripWhen('', '2026-05-04') === null,
+    );
+    ok(
+      'trip reminder: an undated list or a far-off trip is not offered',
+      tripReminder([tripList({})], '2026-05-04') === null &&
+        tripReminder([tripList({ start_date: '2026-06-01' })], '2026-05-04') === null,
+    );
+    const nearTrip = tripReminder(
+      [tripList({ id: 'later', name: 'Later', start_date: '2026-05-12' }),
+       tripList({ id: 'near', name: 'Near', start_date: '2026-05-06', item_count: 3, packed_count: 1 })],
+      '2026-05-04',
+    );
+    ok(
+      'trip reminder: the nearest unpacked trip wins, with its progress',
+      nearTrip?.list.name === 'Near' && nearTrip.when === 'In 2 days' &&
+        nearTrip.list.packed_count === 1 && nearTrip.list.item_count === 3,
+    );
+    ok(
+      'trip reminder: a fully packed trip and a finished trip stay quiet',
+      tripReminder([tripList({ start_date: '2026-05-05', item_count: 2, packed_count: 2 })], '2026-05-04') === null &&
+        tripReminder([tripList({ start_date: '2026-04-01', end_date: '2026-04-03', item_count: 1 })], '2026-05-04') === null,
+    );
+    const runningTrip = tripReminder(
+      [tripList({ id: 'future', name: 'Future', start_date: '2026-05-06' }),
+       tripList({ id: 'now', name: 'Now', start_date: '2026-05-03', end_date: '2026-05-06', item_count: 2, packed_count: 1 })],
+      '2026-05-04',
+    );
+    ok(
+      'trip reminder: a trip under way comes first',
+      runningTrip?.list.name === 'Now' && runningTrip.when === 'Started yesterday',
+    );
+    ok(
+      'trip reminder: an undated end keeps a trip alive for one window only',
+      tripReminder([tripList({ start_date: '2026-04-01' })], '2026-05-04') === null &&
+        tripReminder([tripList({ start_date: '2026-04-25' })], '2026-05-04')?.list.name === 'Lisbon',
+    );
+
+    // --- Share text (the system share sheet) -------------------------------------------------
+    const sharePoint = [
+      { name: 'Oxford shirt', color: 'Navy', class_id: 101 },
+      { name: null, color: 'Navy', class_id: 201 },
+    ];
+    ok(
+      'share: the text names the outfit, the occasion and every garment',
+      outfitShareText({ name: 'Oxford day', occasion: 'Work' }, sharePoint) ===
+        'Oxford day\nOccasion: Work\n\n- Oxford shirt (Navy)\n- Navy Jeans\n\nShared from thwear',
+    );
+    ok(
+      'share: an outfit without an occasion or clothes still reads as a sentence',
+      outfitShareText({ name: 'Plain', occasion: null }, []) === 'Plain\n\nShared from thwear',
+    );
+    ok(
+      'share: a garment labelled by its colour does not repeat the colour',
+      shareItemLabel({ name: null, color: 'Navy', class_id: 201 }) === 'Navy Jeans' &&
+        shareItemLabel({ name: 'Tee', color: '  ', class_id: 101 }) === 'Tee',
+    );
+
+    // ── CSV export ────────────────────────────────────────────────────────────────────────────
+    ok('csv: a plain cell is left alone', csvField('Navy tee') === 'Navy tee' && csvField(42) === '42');
+    ok('csv: null and undefined are empty cells', csvField(null) === '' && csvField(undefined) === '');
+    ok(
+      'csv: commas, quotes and line breaks are quoted, quotes doubled',
+      csvField('a,b') === '"a,b"' &&
+        csvField('say "hi"') === '"say ""hi"""' &&
+        csvField('one\ntwo') === '"one\ntwo"' &&
+        csvField('one\r\ntwo') === '"one\r\ntwo"',
+    );
+    ok('csv: leading or trailing spaces survive quoting', csvField('  padded  ') === '"  padded  "' && csvField('') === '');
+    ok(
+      'csv: records use CRLF and end with one',
+      csvDocument(['a', 'b'], [['1', '2'], ['3', '4']]) === 'a,b\r\n1,2\r\n3,4\r\n' &&
+        csvDocument(['a'], []) === 'a\r\n',
+    );
+    ok('csv: a non-ASCII value is written unchanged', csvField('Café — naïve') === 'Café — naïve');
+
+    const csvTee = newId();
+    const csvJeans = newId();
+    const csvUnworn = newId();
+    await gr.create({
+      id: csvTee, class_id: 101, name: 'Blue, "soft" tee', color: 'Navy', notes: 'Café\nline two',
+      purchase_date: '2026-01-15', purchase_price_cents: 4_999, purchase_currency: 'EUR',
+      created_at: '2026-01-10T10:00:00.000Z', updated_at: '2026-01-10T10:00:00.000Z',
+    });
+    await gr.create({
+      id: csvJeans, class_id: 201, name: '', color: 'Black',
+      created_at: '2026-01-11T10:00:00.000Z', updated_at: '2026-01-11T10:00:00.000Z',
+    });
+    await gr.create({
+      id: csvUnworn, class_id: 101, name: 'Spare tee', purchase_price_cents: 2_000, purchase_currency: 'EUR',
+      created_at: '2026-01-12T10:00:00.000Z', updated_at: '2026-01-12T10:00:00.000Z',
+    });
+    await gr.setFavorite(csvTee, true, nowIso());
+    await gr.setAttributes(csvJeans, { brand: "Levi's", material: 'Denim', season: 'All year' }, nowIso());
+
+    const planner = new PlannerRepository(db);
+    await planner.markWornGarments('2026-06-01', [csvTee, csvJeans], 'Rain, then sun "finally"', '2026-06-01T20:00:00.000Z');
+    await planner.markWornGarments('2026-06-02', [csvTee], null, '2026-06-02T20:00:00.000Z');
+
+    const exporter = new ExportRepository(db);
+    const garmentRows = await exporter.garments();
+    const teeRow = garmentRows.find((g) => g.id === csvTee);
+    const jeansRow = garmentRows.find((g) => g.id === csvJeans);
+    const unwornRow = garmentRows.find((g) => g.id === csvUnworn);
+
+    ok(
+      'export garments: label, category and attributes are carried',
+      teeRow?.name === 'Blue, "soft" tee' &&
+        teeRow.category === 'T Shirt' &&
+        jeansRow?.name === 'Black Jeans' &&
+        jeansRow.category === 'Jeans' &&
+        jeansRow.brand === "Levi's" &&
+        jeansRow.material === 'Denim' &&
+        jeansRow.season === 'All year',
+    );
+    ok(
+      'export garments: purchase fields and wear count come through',
+      teeRow?.purchaseDate === '2026-01-15' && teeRow.priceCents === 4_999 && teeRow.currency === 'EUR' &&
+        teeRow.wears === 2 && unwornRow?.wears === 0,
+    );
+    ok(
+      'export garments: flags read yes and no',
+      teeRow?.favorite === true && jeansRow?.favorite === false && jeansRow?.available === true && jeansRow?.inLaundry === false,
+    );
+
+    const garmentsDoc = garmentsCsv(garmentRows);
+    const garmentLines = garmentsDoc.split('\r\n');
+    const teeLine = garmentLines.find((l) => l.startsWith(`${csvTee},`)) ?? '';
+    const unwornLine = garmentLines.find((l) => l.startsWith(`${csvUnworn},`)) ?? '';
+    ok(
+      'export garments: header is the documented column order',
+      garmentLines[0] === GARMENT_HEADER.join(','),
+    );
+    ok(
+      'export garments: a price is decimal and cost per wear rounds once',
+      teeLine.includes(',2026-01-15,49.99,EUR,2,25.00,yes,yes,no,') && unwornLine.includes(',,20.00,EUR,0,,no,yes,no,'),
+    );
+    ok(
+      'export garments: a name with a comma and quotes survives',
+      teeLine.startsWith(`${csvTee},"Blue, ""soft"" tee",T Shirt,Navy,,,`) &&
+        teeLine.includes('"Café\nline two"'),
+    );
+
+    const wearRows = await exporter.wears();
+    ok(
+      'export wear log: newest day first, clothes in one cell',
+      wearRows.length === 2 &&
+        wearRows[0]?.date === '2026-06-02' &&
+        wearRows[0]?.garments.join('; ') === 'Blue, "soft" tee' &&
+        wearRows[1]?.garments.join('; ') === 'Blue, "soft" tee; Black Jeans' &&
+        wearRows[1]?.outfitName === 'Blue, "soft" tee + 1 more',
+    );
+    const wearsDoc = wearsCsv(wearRows);
+    ok(
+      'export wear log: the note is escaped and an empty note is an empty cell',
+      wearsDoc.startsWith('date,outfit,garments,note\r\n') &&
+        wearsDoc.includes('2026-06-02,"Blue, ""soft"" tee","Blue, ""soft"" tee",\r\n') &&
+        wearsDoc.includes('"Rain, then sun ""finally"""\r\n'),
+    );
+    ok(
+      'export wear log: an empty closet and an empty log both export a header only',
+      garmentsCsv([]) === `${GARMENT_HEADER.join(',')}\r\n` && wearsCsv([]) === `${WEAR_HEADER.join(',')}\r\n`,
+    );
+
     db.close();
   }
 

@@ -4,6 +4,7 @@ import * as Legacy from 'expo-file-system/legacy';
 import * as Crypto from 'expo-crypto';
 import type { SQLiteDB } from '../../db/port';
 import { ImageService } from '../../services/images';
+import { copyFileInChunks } from '../../services/files';
 import { createBackup, inspectBackup, mergeBackup, restoreBackup, type BackupFiles, type Manifest } from './backup';
 import { decryptingReader, encryptingWriter, isEncrypted } from './crypto';
 import type { ByteReader } from './zip';
@@ -42,26 +43,6 @@ async function withReader<T>(file: File, use: (r: ByteReader) => Promise<T>): Pr
   }
 }
 
-/** Copy 1 MB at a time so a large archive is never held in memory whole. */
-function copyInChunks(from: File, to: File): void {
-  const input = from.open(FileMode.ReadOnly);
-  try {
-    const output = to.open(FileMode.WriteOnly);
-    try {
-      for (let left = input.size ?? 0; left > 0; ) {
-        const chunk = input.readBytesSync(Math.min(left, 1 << 20));
-        if (chunk.length === 0) throw new Error('The backup could not be read back completely.');
-        output.writeBytesSync(chunk);
-        left -= chunk.length;
-      }
-    } finally {
-      output.close();
-    }
-  } finally {
-    input.close();
-  }
-}
-
 /**
  * Build the archive in app cache, then copy it to a folder the user chooses. Null if cancelled.
  * With a password the file is encrypted as it is written; plain data never reaches disk.
@@ -94,7 +75,7 @@ export async function exportBackup(
       handle.close();
     }
     const target = folder.createFile(name, password ? 'application/octet-stream' : 'application/zip');
-    copyInChunks(temp, target);
+    copyFileInChunks(temp, target);
     return { name, manifest };
   } finally {
     if (temp.exists) temp.delete();

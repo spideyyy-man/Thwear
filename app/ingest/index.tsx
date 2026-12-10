@@ -195,7 +195,7 @@ export default function IngestScreen() {
             <View style={{ padding: spacing.lg, gap: spacing.md }}>
               <AppText variant="caption" color={t.muted}>Open a photo to add its garments to your closet.</AppText>
               <View style={{ flexDirection: 'row', gap: spacing.sm }}>
-                <Button title="Add garments" onPress={() => router.replace('/ingest/history')} style={{ flex: 1 }} />
+                <Button title="Add garments" onPress={() => router.replace('/ingest/queue')} style={{ flex: 1 }} />
                 <Button title="Done" variant="secondary" onPress={() => router.back()} style={{ flex: 1 }} />
               </View>
             </View>

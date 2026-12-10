@@ -5,6 +5,10 @@ export interface Outfit {
   name: string;
   notes: string | null;
   occasion: string | null;
+  /** Local photo of the finished outfit, or null. */
+  image_path: string | null;
+  /** When it was archived, or null while it is in the list. */
+  archived_at: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -28,6 +32,7 @@ export interface NewOutfit {
   name: string;
   notes?: string | null;
   occasion?: string | null;
+  image_path?: string | null;
   created_at: string;
   updated_at: string;
 }

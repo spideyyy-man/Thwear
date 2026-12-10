@@ -10,8 +10,11 @@ export class OutfitRepository {
   async create(outfit: NewOutfit, garmentIds: string[]): Promise<void> {
     await this.db.withTransactionAsync(async () => {
       await this.db.runAsync(
-        'INSERT INTO outfits (id, name, notes, occasion, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)',
-        [outfit.id, outfit.name, outfit.notes ?? null, outfit.occasion ?? null, outfit.created_at, outfit.updated_at],
+        'INSERT INTO outfits (id, name, notes, occasion, image_path, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+        [
+          outfit.id, outfit.name, outfit.notes ?? null, outfit.occasion ?? null,
+          outfit.image_path ?? null, outfit.created_at, outfit.updated_at,
+        ],
       );
       for (const [position, gid] of garmentIds.entries()) {
         await this.db.runAsync(
@@ -22,8 +25,10 @@ export class OutfitRepository {
     });
   }
 
-  async list(): Promise<Outfit[]> {
-    return this.db.getAllAsync<Outfit>('SELECT * FROM outfits ORDER BY updated_at DESC, id DESC');
+  /** Active outfits by default; archived ones are opt-in. */
+  async list(includeArchived = false): Promise<Outfit[]> {
+    const where = includeArchived ? '' : 'WHERE archived_at IS NULL';
+    return this.db.getAllAsync<Outfit>(`SELECT * FROM outfits ${where} ORDER BY updated_at DESC, id DESC`);
   }
 
   /** Update an outfit's name/notes/occasion (garments are managed separately via add/removeGarment). */
@@ -87,19 +92,34 @@ export class OutfitRepository {
     });
   }
 
-  /** Copy an outfit and its garments (not its plans or wear history). */
+  /** Copy an outfit and its garments (not its plans or wear history). Shares the photo. */
   async duplicate(id: string, newOutfitId: string, now: string): Promise<void> {
     const src = await this.getWithGarments(id);
     if (!src) throw new Error('Outfit not found.');
     await this.create(
-      { id: newOutfitId, name: `${src.name.slice(0, OUTFIT_NAME_MAX - 7)} (copy)`, notes: src.notes, occasion: src.occasion, created_at: now, updated_at: now },
+      {
+        id: newOutfitId, name: `${src.name.slice(0, OUTFIT_NAME_MAX - 7)} (copy)`, notes: src.notes,
+        occasion: src.occasion, image_path: src.image_path, created_at: now, updated_at: now,
+      },
       src.garments.map((g) => g.id),
     );
   }
 
-  async listSummaries(q: { search?: string; occasion?: string | null; collectionId?: string | null; sort?: OutfitSort } = {}): Promise<OutfitSummary[]> {
+  async listSummaries(
+    q: {
+      search?: string;
+      occasion?: string | null;
+      collectionId?: string | null;
+      sort?: OutfitSort;
+      /** Which outfits the list covers. Active unless explicitly asked otherwise. */
+      archived?: 'active' | 'archived' | 'all';
+    } = {},
+  ): Promise<OutfitSummary[]> {
     const where: string[] = [];
     const params: string[] = [];
+    const archived = q.archived ?? 'active';
+    if (archived === 'active') where.push('o.archived_at IS NULL');
+    else if (archived === 'archived') where.push('o.archived_at IS NOT NULL');
     const search = q.search?.trim();
     if (search) {
       where.push("(o.name LIKE ? OR COALESCE(o.notes, '') LIKE ?)");
@@ -136,12 +156,55 @@ export class OutfitRepository {
     return rows.map((r) => ({ ...r, garments: byOutfit.get(r.id) ?? [] }));
   }
 
+  /** The path, when nothing at all points at it any more — safe to delete from disk. */
+  private async unreferenced(path: string | null): Promise<string | null> {
+    if (!path) return null;
+    const row = await this.db.getFirstAsync<{ n: number }>(
+      `SELECT (SELECT COUNT(*) FROM garments WHERE image_path = ?)
+            + (SELECT COUNT(*) FROM outfits WHERE image_path = ?)
+            + (SELECT COUNT(*) FROM ingestion_records WHERE original_path = ?)
+            + (SELECT COUNT(*) FROM image_metadata WHERE path = ?) AS n`,
+      [path, path, path, path],
+    );
+    return row?.n ? null : path;
+  }
+
+  /**
+   * Delete an outfit and report the photo file that is now orphaned, so the caller can remove it from
+   * disk (the repository stays filesystem-free). A photo shared with another outfit is never reported.
+   */
+  async removeWithImage(id: string): Promise<{ orphanImagePath: string | null }> {
+    const row = await this.db.getFirstAsync<{ image_path: string | null }>('SELECT image_path FROM outfits WHERE id = ?', [id]);
+    await this.remove(id);
+    return { orphanImagePath: await this.unreferenced(row?.image_path ?? null) };
+  }
+
+  /** Point an outfit at a new photo file (or clear it); returns the old file if nothing else uses it. */
+  async setImage(id: string, path: string | null, updatedAt: string): Promise<{ orphanImagePath: string | null }> {
+    const row = await this.db.getFirstAsync<{ image_path: string | null }>('SELECT image_path FROM outfits WHERE id = ?', [id]);
+    if (!row) throw new Error('Outfit not found.');
+    await this.db.runAsync('UPDATE outfits SET image_path = ?, updated_at = ? WHERE id = ?', [path, updatedAt, id]);
+    return { orphanImagePath: await this.unreferenced(row.image_path) };
+  }
+
+  /** Take an outfit out of the list without destroying its history, plans or photo. */
+  async archive(id: string, at: string): Promise<void> {
+    await this.db.runAsync('UPDATE outfits SET archived_at = ?, updated_at = ? WHERE id = ?', [at, at, id]);
+  }
+
+  /** Put an archived outfit back in the list. */
+  async unarchive(id: string, at: string): Promise<void> {
+    await this.db.runAsync('UPDATE outfits SET archived_at = NULL, updated_at = ? WHERE id = ?', [at, id]);
+  }
+
   async remove(id: string): Promise<void> {
     await this.db.runAsync('DELETE FROM outfits WHERE id = ?', [id]);
   }
 
-  async count(): Promise<number> {
-    const row = await this.db.getFirstAsync<{ n: number }>('SELECT COUNT(*) AS n FROM outfits');
+  async count(includeArchived = false): Promise<number> {
+    const row = await this.db.getFirstAsync<{ n: number }>(
+      `SELECT COUNT(*) AS n FROM outfits${includeArchived ? '' : ' WHERE archived_at IS NULL'}`,
+    );
     return row?.n ?? 0;
   }
 }

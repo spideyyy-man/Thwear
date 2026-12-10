@@ -12,6 +12,8 @@ export interface Garment {
   available: number; // 1 | 0
   favorite: number; // 1 | 0
   in_laundry: number; // 1 | 0; always unavailable while 1
+  /** ISO timestamp of when it went into the wash; null when it is not in laundry. */
+  laundry_since: string | null;
   /** Local calendar day the garment was bought, 'YYYY-MM-DD'; null when unknown. */
   purchase_date: string | null;
   /** Purchase price in minor units (cents); null when unknown. */
@@ -58,7 +60,7 @@ export interface MacroCount {
   n: number;
 }
 
-export type GarmentSort = 'recent' | 'name' | 'category';
+export type GarmentSort = 'recent' | 'name' | 'category' | 'least-worn' | 'cost-per-wear';
 
 export interface GarmentQuery {
   /** Free text matched against name, colour and class name. */
@@ -74,6 +76,10 @@ export interface GarmentQuery {
   brand?: string | null;
   material?: string | null;
   season?: string | null;
+  /** When true, only garments with no wear recorded. */
+  neverWorn?: boolean;
+  /** Local day 'YYYY-MM-DD'; only garments not worn on or after it (never worn counts). */
+  notWornSince?: string | null;
   sort?: GarmentSort;
   limit?: number;
   offset?: number;

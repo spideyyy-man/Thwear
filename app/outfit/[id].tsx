@@ -1,15 +1,19 @@
 import React, { useCallback, useState } from 'react';
-import { Alert, View } from 'react-native';
+import { Alert, Share, View } from 'react-native';
+import * as ImagePicker from 'expo-image-picker';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useDb } from '../../src/providers/DatabaseProvider';
 import { AppText, Badge, Button, Card, Chip, EmptyState, LoadingView, Rule, Screen, SectionHeader, TextField } from '../../src/components/ui';
 import { GarmentPicker } from '../../src/components/GarmentPicker';
+import { GarmentThumb } from '../../src/components/GarmentThumb';
 import { OutfitComposition } from '../../src/components/OutfitComposition';
 import { OutfitItems } from '../../src/components/OutfitItems';
-import { LoadError, confirmDestructive, useAction, useLoad, useUnsavedGuard } from '../../src/components/screen-helpers';
-import { numeric, spacing, useTheme } from '../../src/theme';
+import { LoadError, confirmDestructive, errorText, useAction, useLoad, useUnsavedGuard } from '../../src/components/screen-helpers';
+import { numeric, radius, spacing, useTheme } from '../../src/theme';
 import { newId, nowIso } from '../../src/services/ids';
+import { ImageService } from '../../src/services/images';
 import { OCCASIONS, OUTFIT_NAME_MAX } from '../../src/features/outfits/validation';
+import { outfitShareText } from '../../src/features/outfits/share';
 import { useUndo } from '../../src/components/Undo';
 import { snapshotOutfit } from '../../src/features/undo/snapshot';
 import { formatDay, toDateKey } from '../../src/features/planner/dates';
@@ -97,6 +101,89 @@ export default function OutfitDetailScreen() {
     });
   }
 
+  /** Store the new file first, then repoint the row, then drop the old file. A failure keeps the old photo. */
+  async function applyPhoto(makeCopy: () => Promise<{ path: string; bytes: number | null }>) {
+    const saved = await makeCopy();
+    let orphan: string | null;
+    try {
+      ({ orphanImagePath: orphan } = await outfits.setImage(id, saved.path, nowIso()));
+    } catch (e) {
+      await ImageService.deleteFile(saved.path);
+      throw e;
+    }
+    if (orphan) await ImageService.deleteFile(orphan);
+    reload();
+  }
+
+  const choosePhoto = (source: 'library' | 'camera') =>
+    run(async () => {
+      const permission =
+        source === 'camera' ? await ImagePicker.requestCameraPermissionsAsync() : await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!permission.granted) {
+        Alert.alert('Permission needed', `Allow ${source === 'camera' ? 'camera' : 'photo'} access in Settings to add a photo.`);
+        return;
+      }
+      const options: ImagePicker.ImagePickerOptions = { quality: 0.9, mediaTypes: ['images'], allowsEditing: true };
+      const result =
+        source === 'camera' ? await ImagePicker.launchCameraAsync(options) : await ImagePicker.launchImageLibraryAsync(options);
+      const uri = result.canceled ? null : result.assets[0]?.uri;
+      if (!uri) return;
+      await applyPhoto(async () => {
+        await ImageService.ensureDirs();
+        return ImageService.saveOriginal(uri, newId());
+      });
+    }, 'Could not change the photo');
+
+  const removePhoto = () =>
+    confirmDestructive('Remove photo', 'Remove the photo from this outfit?', 'Remove', () =>
+      void run(async () => {
+        const { orphanImagePath } = await outfits.setImage(id, null, nowIso());
+        if (orphanImagePath) await ImageService.deleteFile(orphanImagePath);
+        reload();
+      }, 'Could not remove the photo'),
+    );
+
+  const archive = () =>
+    confirmDestructive(
+      'Archive outfit',
+      `Archive “${outfit.name}”? It leaves the outfit list; its wear history, plans and photo are kept.`,
+      'Archive',
+      () =>
+        void run(async () => {
+          await outfits.archive(id, nowIso());
+          allowLeave();
+          router.back();
+        }, 'Could not archive'),
+    );
+
+  const restore = () => void change(() => outfits.unarchive(id, nowIso()));
+
+  /** Text only: the system share sheet sends a summary of the outfit, never the photo. */
+  const shareOutfit = async () => {
+    try {
+      await Share.share({ message: outfitShareText(outfit, outfit.garments) }, { dialogTitle: 'Share outfit' });
+    } catch (e) {
+      Alert.alert('Could not share', errorText(e));
+    }
+  };
+
+  const deleteForever = () =>
+    confirmDestructive('Delete permanently', `Delete “${outfit.name}” for good? Plans for it are removed; wear history is kept.`, 'Delete', () =>
+      void run(async () => {
+        const restoreOutfit = await snapshotOutfit(db, id);
+        const { orphanImagePath } = await outfits.removeWithImage(id);
+        undo.offer({
+          message: `Deleted ${outfit.name}`,
+          undo: restoreOutfit,
+          commit: async () => {
+            if (orphanImagePath) await ImageService.deleteFile(orphanImagePath);
+          },
+        });
+        allowLeave();
+        router.back();
+      }, 'Could not delete'),
+    );
+
   return (
     <Screen scroll>
       {form ? (
@@ -128,6 +215,7 @@ export default function OutfitDetailScreen() {
             <View style={{ flex: 1, gap: spacing.xs }}>
               <AppText variant="title" header>{outfit.name}</AppText>
               <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: spacing.sm }}>
+                {outfit.archived_at ? <Badge label="Archived" tone="neutral" /> : null}
                 {outfit.occasion ? <Badge label={outfit.occasion} tone="neutral" /> : null}
                 <AppText variant="caption" color={t.muted} style={numeric}>
                   {lastWorn ? `Last worn ${formatDay(lastWorn)}` : 'Not worn yet'}
@@ -140,6 +228,30 @@ export default function OutfitDetailScreen() {
           <Rule />
         </View>
       )}
+
+      {!form ? (
+        <View style={{ gap: spacing.sm }}>
+          {outfit.image_path ? (
+            <View style={{ borderWidth: 1, borderColor: t.border, borderRadius: radius.lg, overflow: 'hidden' }}>
+              <GarmentThumb
+                uri={outfit.image_path}
+                full
+                fit="cover"
+                iconSize={48}
+                label={`Photo of ${outfit.name}`}
+                style={{ aspectRatio: 4 / 3, borderRadius: 0 }}
+              />
+            </View>
+          ) : null}
+          <View style={{ flexDirection: 'row', gap: spacing.sm }}>
+            <Button title="Library" variant="secondary" disabled={busy} onPress={() => void choosePhoto('library')} style={{ flex: 1 }} />
+            <Button title="Camera" variant="secondary" disabled={busy} onPress={() => void choosePhoto('camera')} style={{ flex: 1 }} />
+          </View>
+          {outfit.image_path ? (
+            <Button title="Remove photo" variant="ghost" disabled={busy} onPress={removePhoto} />
+          ) : null}
+        </View>
+      ) : null}
 
       {outfit.garments.length > 0 ? (
         <Card padded={false} style={{ padding: spacing.sm }}>
@@ -166,6 +278,8 @@ export default function OutfitDetailScreen() {
           style={{ flex: 1 }}
         />
       </View>
+
+      <Button title="Share outfit" variant="secondary" disabled={busy} onPress={() => void shareOutfit()} />
 
       <View style={{ gap: spacing.sm }}>
         <SectionHeader
@@ -220,22 +334,14 @@ export default function OutfitDetailScreen() {
             router.replace(`/outfit/${copy}`);
           }, 'Could not duplicate')}
         />
-        <Button
-          title="Delete outfit"
-          variant="danger"
-          disabled={busy}
-          onPress={() =>
-            confirmDestructive('Delete outfit', `Delete “${outfit.name}”? Plans for it are removed; wear history is kept.`, 'Delete', () =>
-              void run(async () => {
-                const restore = await snapshotOutfit(db, id);
-                await outfits.remove(id);
-                undo.offer({ message: `Deleted ${outfit.name}`, undo: restore });
-                allowLeave();
-                router.back();
-              }, 'Could not delete'),
-            )
-          }
-        />
+        {outfit.archived_at ? (
+          <>
+            <Button title="Restore to outfits" disabled={busy} onPress={restore} />
+            <Button title="Delete permanently" variant="danger" disabled={busy} onPress={deleteForever} />
+          </>
+        ) : (
+          <Button title="Archive outfit" variant="secondary" disabled={busy} onPress={archive} />
+        )}
       </View>
     </Screen>
   );

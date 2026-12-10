@@ -153,17 +153,40 @@ export class GarmentRepository {
       where.push("EXISTS (SELECT 1 FROM garment_attributes a WHERE a.garment_id = g.id AND a.key = 'season' AND LOWER(a.value) = LOWER(?))");
       params.push(q.season);
     }
+    // Wear-based filters and sorts need a per-garment wear count and newest wear day.
+    const needsWear =
+      q.neverWorn === true || !!q.notWornSince || q.sort === 'least-worn' || q.sort === 'cost-per-wear';
+    if (q.neverWorn) where.push('wr.garment_id IS NULL');
+    if (q.notWornSince) {
+      where.push('(wr.last_worn IS NULL OR wr.last_worn < ?)');
+      params.push(q.notWornSince);
+    }
     const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
+    const wearJoin = needsWear
+      ? `LEFT JOIN (
+           SELECT wg.garment_id, COUNT(*) AS wears, MAX(w.date) AS last_worn
+             FROM wear_log_garments wg
+             JOIN wear_log w ON w.id = wg.wear_id
+            GROUP BY wg.garment_id
+         ) wr ON wr.garment_id = g.id`
+      : '';
     const order =
       q.sort === 'name'
         ? "g.name = '' ASC, g.name COLLATE NOCASE ASC, g.created_at DESC" // unnamed garments last
         : q.sort === 'category'
           ? 'c.parent_category COLLATE NOCASE ASC, g.name COLLATE NOCASE ASC'
-          : 'g.created_at DESC, g.id DESC';
+          : q.sort === 'least-worn'
+            ? 'COALESCE(wr.wears, 0) ASC, g.created_at DESC, g.id DESC'
+            : q.sort === 'cost-per-wear'
+              ? // Worst value first; unpriced and unworn garments sort last, since they have no figure.
+                'CASE WHEN g.purchase_price_cents IS NULL OR COALESCE(wr.wears, 0) < 1 THEN 1 ELSE 0 END ASC, ' +
+                'CAST(g.purchase_price_cents AS REAL) / MAX(COALESCE(wr.wears, 0), 1) DESC, g.created_at DESC'
+              : 'g.created_at DESC, g.id DESC';
     params.push(q.limit ?? 500, q.offset ?? 0);
     return this.db.getAllAsync<Garment>(
       `SELECT g.* FROM garments g
          LEFT JOIN garment_classes c ON c.id = g.class_id
+         ${wearJoin}
          ${whereSql}
         ORDER BY ${order}
         LIMIT ? OFFSET ?`,
@@ -184,7 +207,12 @@ export class GarmentRepository {
     if (patch.notes !== undefined) add('notes', patch.notes);
     if (patch.image_path !== undefined) add('image_path', patch.image_path);
     if (patch.available !== undefined) add('available', patch.available);
-    if (patch.in_laundry !== undefined) add('in_laundry', patch.in_laundry);
+    if (patch.in_laundry !== undefined) {
+      add('in_laundry', patch.in_laundry);
+      // Going into the wash stamps the day once; coming out clears it.
+      sets.push('laundry_since = CASE WHEN ? = 1 THEN COALESCE(laundry_since, ?) ELSE NULL END');
+      params.push(patch.in_laundry, updatedAt);
+    }
     if (patch.purchase_date !== undefined) add('purchase_date', patch.purchase_date);
     if (patch.purchase_price_cents !== undefined) add('purchase_price_cents', patch.purchase_price_cents);
     if (patch.purchase_currency !== undefined) add('purchase_currency', patch.purchase_currency);
@@ -208,7 +236,7 @@ export class GarmentRepository {
   }
 
   async setAvailable(id: string, available: boolean, updatedAt: string): Promise<void> {
-    await this.db.runAsync('UPDATE garments SET available = ?, in_laundry = 0, updated_at = ? WHERE id = ?', [
+    await this.db.runAsync('UPDATE garments SET available = ?, in_laundry = 0, laundry_since = NULL, updated_at = ? WHERE id = ?', [
       available ? 1 : 0,
       updatedAt,
       id,
@@ -223,7 +251,14 @@ export class GarmentRepository {
   async setLaundryMany(ids: string[], updatedAt: string): Promise<void> {
     await this.db.withTransactionAsync(async () => {
       for (const id of ids) {
-        await this.db.runAsync('UPDATE garments SET in_laundry = 1, available = 0, updated_at = ? WHERE id = ?', [updatedAt, id]);
+        await this.db.runAsync(
+          `UPDATE garments
+              SET in_laundry = 1, available = 0,
+                  laundry_since = CASE WHEN in_laundry = 1 THEN laundry_since ELSE ? END,
+                  updated_at = ?
+            WHERE id = ?`,
+          [updatedAt, updatedAt, id],
+        );
       }
     });
   }

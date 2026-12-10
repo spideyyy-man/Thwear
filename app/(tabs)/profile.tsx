@@ -7,6 +7,7 @@ import { AppText, Button, Card, Chip, LoadingView, Rule, Screen, ScreenHeader, S
 import { LoadError, confirmDestructive, useAction, useLoad } from '../../src/components/screen-helpers';
 import { APPEARANCES, applyAppearance, numeric, spacing, useTheme } from '../../src/theme';
 import { addFromBackup, exportBackup, openBackup, pickBackup, replaceWithBackup } from '../../src/features/backup/device';
+import { exportCsv, type ExportKind } from '../../src/features/export/device';
 import { backupStatus } from '../../src/features/backup/reminder';
 import { PasswordModal } from '../../src/components/PasswordModal';
 import { useUndo } from '../../src/components/Undo';
@@ -93,7 +94,8 @@ export default function ProfileScreen() {
       undo.flush();
       const added = await addFromBackup(db, file, password);
       reload();
-      Alert.alert('Added', `${plural(added.garments, 'garment')}, ${plural(added.outfits, 'outfit')}, ${plural(added.wears, 'wear record')}.`);
+      const lists = added.packingLists > 0 ? `, ${plural(added.packingLists, 'packing list')}` : '';
+      Alert.alert('Added', `${plural(added.garments, 'garment')}, ${plural(added.outfits, 'outfit')}, ${plural(added.wears, 'wear record')}${lists}.`);
     }, 'Restore failed — your data was not changed');
 
   const replace = (file: BackupFile, password: string) =>
@@ -117,6 +119,18 @@ export default function ProfileScreen() {
     }, 'Can’t use that file');
 
   const backup = backupStatus(data.lastBackup, new Date(), data.garments + data.photos > 0);
+
+  const exportSheet = (kind: ExportKind) =>
+    run(async () => {
+      const saved = await exportCsv(db, kind);
+      if (!saved) return;
+      if (saved.rows === 0) {
+        Alert.alert('Nothing to export yet', kind === 'garments' ? 'Add a garment first, then export the closet.' : 'Record what you wore on a day first, then export the log.');
+        return;
+      }
+      const noun = kind === 'garments' ? 'garment' : 'recorded day';
+      Alert.alert('Export saved', `${saved.name}\n${plural(saved.rows, noun)}.`);
+    }, 'Export failed');
 
   const wipe = () =>
     confirmDestructive('Delete all data?', 'Every garment, photo, outfit, plan and wear record on this device. Back up first if you may want them.', 'Continue', () =>
@@ -165,6 +179,26 @@ export default function ProfileScreen() {
           if (file) void preview(file, password);
         }}
       />
+
+      <Card style={{ paddingVertical: spacing.lg, gap: spacing.md }}>
+        <SectionHeader title="Export" />
+        <AppText variant="caption" color={t.muted}>
+          A spreadsheet you can open anywhere. Only the records are written — photos stay on this device.
+        </AppText>
+        <Rule />
+        <Button
+          title="Export garments (CSV)"
+          variant="secondary"
+          onPress={() => void exportSheet('garments')}
+          disabled={busy}
+        />
+        <Button
+          title="Export wear log (CSV)"
+          variant="secondary"
+          onPress={() => void exportSheet('wears')}
+          disabled={busy}
+        />
+      </Card>
 
       <Card style={{ paddingVertical: spacing.lg, gap: spacing.md }}>
         <SectionHeader title="Wardrobe" />

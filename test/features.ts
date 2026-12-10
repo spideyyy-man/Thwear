@@ -21,7 +21,8 @@ import { ZipWriter, readZipEntry, readZipEntries } from '../src/features/backup/
 import { decryptingReader, encryptingWriter, isEncrypted } from '../src/features/backup/crypto';
 import { backupStatus } from '../src/features/backup/reminder';
 import { CollectionRepository } from '../src/features/collections/repository';
-import { snapshotGarments, snapshotOutfit } from '../src/features/undo/snapshot';
+import { snapshotGarments, snapshotOutfit, snapshotPackingList } from '../src/features/undo/snapshot';
+import { PackingRepository } from '../src/features/packing/repository';
 import { arrangeLook } from '../src/features/outfits/look';
 
 let passed = 0;
@@ -571,6 +572,10 @@ async function main() {
     await collections.setMember(await collections.create('c1', 'Work', NOW), first, true);
     await c.planner.setPlan('2026-05-01', first, NOW);
     await c.planner.markWorn('2026-05-02', first, 'n', NOW);
+    const packing = new PackingRepository(c.db);
+    await packing.create('packed-trip', { name: 'Sea', start_date: '2026-05-10', end_date: '2026-05-12', note: 'Sun' }, NOW);
+    await packing.add('packed-trip', ['a', 'b'], NOW);
+    await packing.setPacked('packed-trip', 'a', true);
     const before = await rowsOf(c);
 
     const restoreGarments = await snapshotGarments(c.db, ['a', 'b']);
@@ -581,6 +586,11 @@ async function main() {
     const restoreOutfit = await snapshotOutfit(c.db, first);
     await c.outfits.remove(first);
     await restoreOutfit();
+    assert.deepEqual(await rowsOf(c), before);
+
+    const restorePacking = await snapshotPackingList(c.db, 'packed-trip');
+    await packing.remove('packed-trip');
+    await restorePacking();
     assert.deepEqual(await rowsOf(c), before);
   });
 
@@ -601,6 +611,10 @@ async function main() {
     await collections.setMember(await collections.create('c1', 'Work', NOW), first, true);
     await source.c.planner.markWorn('2026-06-01', first, 'from backup', NOW);
     await source.c.garments.update('b', { purchase_price_cents: 9_900, purchase_currency: 'USD' }, NOW);
+    const sourcePacking = new PackingRepository(source.c.db);
+    await sourcePacking.create('trip', { name: 'Lisbon', start_date: '2026-07-01', end_date: '2026-07-05', note: '' }, NOW);
+    await sourcePacking.add('trip', ['a'], NOW);
+    await sourcePacking.setPacked('trip', 'a', true);
     const { bytes } = await backupOf(source.c, source.mem.files);
 
     const target = await freshDb();
@@ -616,13 +630,16 @@ async function main() {
     assert.equal(added.outfits, await source.c.outfits.count());
     assert.equal((await new CollectionRepository(target.db).list()).length, 1);
     assert.deepEqual(await new CollectionRepository(target.db).idsForOutfit(first), ['other']);
+    assert.equal(added.packingLists, 1, 'the trip list comes across with its clothes');
+    const targetTrip = await new PackingRepository(target.db).get('trip');
+    assert.deepEqual([targetTrip?.items.length, targetTrip?.items[0]?.packed], [1, true], 'ticks come across too');
     assert.ok(files.map.size > 0 || added.garments === 0);
     for (const g of await target.garments.list(-1)) {
       if (g.image_path?.startsWith(ROOT + 'restored-1/') && !g.image_path.includes('missing')) assert.ok(files.map.has(g.image_path), g.id);
     }
     const once = await rowsOf(target);
     const again = await mergeBackup(target.db, files.files, reader(bytes), ROOT, '2');
-    assert.deepEqual(again, { garments: 0, outfits: 0, photos: 0, wears: 0 });
+    assert.deepEqual(again, { garments: 0, outfits: 0, photos: 0, wears: 0, packingLists: 0 });
     assert.deepEqual(await rowsOf(target), once);
     assert.ok(![...files.map.keys()].some((k) => k.includes('restored-2/')));
   });

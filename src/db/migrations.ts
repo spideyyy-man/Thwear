@@ -207,6 +207,54 @@ export const MIGRATIONS: Migration[] = [
       ALTER TABLE garments ADD COLUMN purchase_currency TEXT;
     `,
   },
+  {
+    version: 10,
+    name: 'outfit_photo',
+    // An optional photo of the finished outfit. Additive and nullable, so every existing outfit
+    // stays valid with no photo. Kept as a single ADD COLUMN so re-application is safe.
+    up: `ALTER TABLE outfits ADD COLUMN image_path TEXT;`,
+  },
+  {
+    version: 11,
+    name: 'outfit_archive',
+    // Taking an outfit out of the list keeps its wear history, plans and photo. Additive and
+    // nullable: NULL means active. The UI archives instead of deleting.
+    up: `ALTER TABLE outfits ADD COLUMN archived_at TEXT;`,
+  },
+  {
+    version: 12,
+    name: 'garment_laundry_since',
+    // When the garment went into the wash, so time spent there is visible. Additive and nullable:
+    // NULL means "not in laundry, or marked before this column existed".
+    up: `ALTER TABLE garments ADD COLUMN laundry_since TEXT;`,
+  },
+  {
+    version: 13,
+    name: 'packing_lists',
+    // Trips pack clothes from the closet. A garment can be on several lists, and removing either
+    // side removes the item row (foreign keys are ON in both adapters). Dates are local calendar
+    // days, NULL when the trip has none.
+    up: `
+      CREATE TABLE IF NOT EXISTS packing_lists (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        start_date TEXT,
+        end_date TEXT,
+        note TEXT,
+        created_at TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS packing_list_items (
+        list_id TEXT NOT NULL,
+        garment_id TEXT NOT NULL,
+        packed INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL,
+        PRIMARY KEY (list_id, garment_id),
+        FOREIGN KEY (list_id) REFERENCES packing_lists(id) ON DELETE CASCADE,
+        FOREIGN KEY (garment_id) REFERENCES garments(id) ON DELETE CASCADE
+      );
+      CREATE INDEX IF NOT EXISTS idx_packing_items_garment ON packing_list_items(garment_id);
+    `,
+  },
 ];
 
 /** Apply pending migrations. Returns the resulting schema version. */
