@@ -1,0 +1,7 @@
+*
+!.gitignore
+!README.md
+!audit.py
+!audit_checkpointed_v6_exact.py
+!test_audit_checkpointed_v6_exact_synthetic.py
+!requirements-test.txt

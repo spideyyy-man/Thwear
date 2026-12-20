@@ -1,0 +1,2 @@
+Pillow==13.0.0
+Shapely==2.2.0

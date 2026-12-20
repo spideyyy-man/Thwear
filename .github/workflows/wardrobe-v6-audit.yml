@@ -1,0 +1,37 @@
+name: Wardrobe V6 synthetic audit
+on:
+  push:
+    branches: [ci/v6-audit-validation]
+    paths:
+      - 'research/v6-audit/**'
+      - '.github/workflows/wardrobe-v6-audit.yml'
+  pull_request:
+    paths:
+      - 'research/v6-audit/**'
+      - '.github/workflows/wardrobe-v6-audit.yml'
+permissions:
+  contents: read
+concurrency:
+  group: wardrobe-v6-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  synthetic:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 5
+    defaults:
+      run:
+        working-directory: research/v6-audit
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements-test.txt
+      - run: python -B -c "from shapely.geometry import Polygon; from PIL import Image"
+      - run: python -B -m unittest -v test_audit_checkpointed_v6_exact_synthetic
