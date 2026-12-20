@@ -1,4 +1,4 @@
-"""Wardrobe V6 exact-candidate checkpoint audit, revision 3, CPU only.
+"""Wardrobe V6 exact-candidate checkpoint audit, revision 4, CPU only.
 Separate schema/output; never resumes V1. No extraction/inference/training.
 New run: python -B audit_checkpointed_v6_exact.py
 Resume:  python -B audit_checkpointed_v6_exact.py --resume
@@ -23,9 +23,9 @@ from PIL import UnidentifiedImageError
 
 BASE = Path(__file__).resolve().parent
 ROOT = BASE / "restored_retry_01" / "dataset"
-OUT = BASE / "audit_checkpoint_03_exact"
+OUT = BASE / "audit_checkpoint_04_exact"
 SPLITS = ("train", "val", "test")
-SCHEMA = 3
+SCHEMA = 4
 PAGE = 256
 DENSE_LIMIT = 256
 MIN_FREE = 3 * 1024**3
@@ -318,6 +318,40 @@ def candidate_page(db,keys,after,split,cross):
                      JOIN rows r ON r.idx=c.idx WHERE r.split {cmp} ? ORDER BY c.idx LIMIT ?""",
                      (*params,split,PAGE)).fetchall()
 
+def near_workload(db):
+    """Conservative pair-count bounds from complete image metadata, CPU only."""
+    chunks=Counter(); hashes=Counter(); same_pixels=Counter()
+    max_path_bytes=0
+    reps=representative_ids(db)
+    for idx in reps:
+        pixel,dh,image=db.execute("SELECT pixel,dhash,image FROM rows WHERE idx=?",(idx,)).fetchone()
+        if len(dh)!=16 or any(c not in "0123456789abcdef" for c in dh):
+            raise RuntimeError("Invalid representative dHash")
+        v=int(dh,16)
+        chunks.update(keys_for(v)); hashes[v]+=1; same_pixels[(v,pixel)]+=1
+        max_path_bytes=max(max_path_bytes,len(image.encode("utf-8")))
+    choose2=lambda n:n*(n-1)//2
+    # A qualifying pair must share one or more chunks. Duplicate chunk hits
+    # inflate this upper bound; identical hashes guarantee distance zero.
+    upper=min(choose2(len(reps)),sum(choose2(n) for n in chunks.values()))
+    lower=sum(choose2(n) for n in hashes.values())-sum(choose2(n) for n in same_pixels.values())
+    # Disk planning heuristic (not a guarantee): allow 64 bytes for DB
+    # pair/index overhead and worst-case CSV path quoting + row fields.
+    estimated_bytes=upper*(64+4*max_path_bytes+32)
+    return dict(representatives=len(reps),pair_lower_bound=lower,
+                candidate_upper_bound=upper,max_bucket=max(chunks.values(),default=0),
+                estimated_pair_and_csv_bytes=estimated_bytes)
+
+def near_gate(db,out,max_work):
+    plan=near_workload(db)
+    print("NEAR_WORKLOAD "+json.dumps(plan,sort_keys=True),flush=True)
+    if plan["candidate_upper_bound"]>max_work:
+        raise RuntimeError("Near-work budget exceeded; checkpoint preserved. Review the workload before resuming.")
+    spare=max(0,shutil.disk_usage(out).free-MIN_FREE)
+    if plan["estimated_pair_and_csv_bytes"]>spare:
+        raise RuntimeError("Near-work disk estimate exceeds usable free space; checkpoint preserved.")
+    return plan
+
 def near_scan(db,batch,out):
     # All five bucket memberships are retained: no silent cap. Deduplicate
     # candidates in SQL, step through bounded pages, persist each pair page and
@@ -457,7 +491,10 @@ def main():
     ap.add_argument("--resume",action="store_true")
     ap.add_argument("--batch",type=int,default=500)
     ap.add_argument("--workers",type=int,default=1)
+    ap.add_argument("--images-only",action="store_true",help="Stop after image phase and report near-scan workload")
+    ap.add_argument("--max-near-work",type=int,default=10_000_000,help="Maximum conservative candidate count; never silently truncates")
     args=ap.parse_args()
+    if args.max_near_work<0: ap.error("max-near-work must be nonnegative")
     if not 1<=args.workers<=2 or not 1<=args.batch<=1000:
         ap.error("workers: 1-2, batch: 1-1000")
     if Path("/dev/nvidia0").exists() or Path("/proc/driver/nvidia/gpus").exists():
@@ -505,7 +542,14 @@ def main():
             raise RuntimeError("Existing checkpoint requires explicit resume")
         validate_checkpoint(db,cfg,jobs,records)
         if meta(db,"phase")=="images": images(db,jobs,args.batch,args.workers,out)
-        if meta(db,"phase")=="near": near_scan(db,args.batch,out)
+        if args.images_only:
+            if meta(db,"phase")!="near":
+                raise RuntimeError("Image-only plan requires a checkpoint in the near phase")
+            print("NEAR_WORKLOAD "+json.dumps(near_workload(db),sort_keys=True),flush=True)
+            return
+        if meta(db,"phase")=="near":
+            near_gate(db,out,args.max_near_work)
+            near_scan(db,args.batch,out)
         if meta(db,"phase")=="reports": reports(db,root,out,cfg)
         elif meta(db,"phase") in ("summary_ready","complete"):
             publish_summary(db,out)

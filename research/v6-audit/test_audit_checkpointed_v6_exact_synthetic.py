@@ -115,7 +115,7 @@ class CheckpointSyntheticTests(unittest.TestCase):
         (self.root/"labels"/"val"/"orphan.txt").write_text(VALID,encoding="utf-8")
         (self.root/"data.yaml").write_text("synthetic: true\n", encoding="utf-8")
 
-    def execute(self, out, resume=False):
+    def execute(self, out, resume=False, extra=()):
         # Fail closed if a future test accidentally supplies a non-temp path.
         self.assertEqual(out.resolve().parent, self.tmp)
         self.assertEqual(self.root.resolve().parent, self.tmp)
@@ -124,6 +124,7 @@ class CheckpointSyntheticTests(unittest.TestCase):
         argv = ["audit_checkpointed_v6_exact.py", "--batch", "2", "--workers", "1"]
         if resume:
             argv += ["--resume"]
+        argv += list(extra)
         with mock.patch.object(runner,"ROOT",self.root), \
              mock.patch.object(runner,"OUT",out), \
              mock.patch.object(runner,"MIN_FREE",0), \
@@ -464,6 +465,74 @@ else:
             self.assertEqual(db.execute("SELECT COUNT(*) FROM buckets").fetchone()[0],5*258)
             self.assertEqual(runner.meta(db,"phase"),"reports")
 
+    def test_image_only_and_work_budget_gate(self):
+        out=self.tmp/"budget"
+        self.execute(out,extra=("--images-only",))
+        self.assertEqual(cursor(out,"phase"),"near")
+        self.assertEqual(db_read(out,"SELECT COUNT(*) FROM pairs"),[(0,)])
+        self.assertFalse((out/"audit_summary.json").exists())
+        with closing(sqlite3.connect(out/"checkpoint.sqlite3")) as db:
+            plan=runner.near_workload(db)
+            self.assertLessEqual(plan["pair_lower_bound"],plan["candidate_upper_bound"])
+            self.assertGreater(plan["candidate_upper_bound"],0)
+        with self.assertRaisesRegex(RuntimeError,"Near-work budget exceeded"):
+            self.execute(out,True,("--max-near-work","0"))
+        self.assertEqual(cursor(out,"near_next"),0)
+        self.execute(out,True)
+        self.assertEqual(cursor(out,"phase"),"complete")
+
+    def test_workload_bounds_match_dense_oracle(self):
+        out=self.tmp/"bounds"
+        out.mkdir()
+        values=[("train" if i<10 else "val",0) for i in range(20)]
+        with closing(sqlite3.connect(out/"checkpoint.sqlite3")) as db:
+            self.insert_near_rows(db,values)
+            plan=runner.near_workload(db)
+            self.assertEqual(plan["representatives"],20)
+            self.assertEqual(plan["pair_lower_bound"],190)
+            self.assertEqual(plan["candidate_upper_bound"],190)
+            self.assertEqual(plan["max_bucket"],20)
+            with mock.patch.object(runner.shutil,"disk_usage",return_value=mock.Mock(free=0)):
+                with self.assertRaisesRegex(RuntimeError,"Near-work disk estimate"):
+                    runner.near_gate(db,out,1000)
+            self.assertEqual(runner.meta(db,"near_next"),0)
+
+    def test_paged_union_matches_unbounded_oracle(self):
+        import random
+        rng=random.Random(924)
+        out=self.tmp/"page_oracle"
+        out.mkdir()
+        # Interleaved splits; some rows share several chunks while others
+        # share only one. Include repeated hashes and disjoint candidates.
+        values=[(("train","val","test")[i%3],
+                 0 if i%7==0 else rng.getrandbits(51)<<13 if i%2==0
+                 else rng.getrandbits(64)) for i in range(97)]
+        with closing(sqlite3.connect(out/"checkpoint.sqlite3")) as db:
+            self.insert_near_rows(db,values)
+            with db:
+                for idx,(_,value) in enumerate(values):
+                    db.executemany("INSERT INTO buckets VALUES (?,?,?)",
+                               [(part,key,idx) for part,key in runner.keys_for(value)])
+            for query in (0,values[2][1],values[11][1]):
+                keys=runner.keys_for(query)
+                for split in ("train","val","test"):
+                    for cross in (False,True):
+                        expected=[i for i,(s,v) in enumerate(values)
+                                  if (s!=split)==cross and set(keys)&set(runner.keys_for(v))]
+                        for page in (1,3,11,256):
+                            after=-1
+                            got=[]
+                            with mock.patch.object(runner,"PAGE",page):
+                                while True:
+                                    rows=runner.candidate_page(db,keys,after,split,cross)
+                                    if not rows: break
+                                    ids=[r[0] for r in rows]
+                                    self.assertLessEqual(len(ids),page)
+                                    self.assertGreater(ids[0],after)
+                                    got.extend(ids)
+                                    after=ids[-1]
+                            self.assertEqual(got,expected)
+    
     def test_hamming_distance_boundary_and_overlapping_chunks(self):
         out=self.tmp/"threshold"
         out.mkdir()
