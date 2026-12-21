@@ -8,7 +8,7 @@ python -m pip install -r requirements-test.txt
 python -B -m unittest -v test_audit_checkpointed_v6_exact_synthetic
 ```
 
-Revision 3 adds semantic checkpoint validation for hash-bucket keys, crowded buckets, representative membership, Hamming distances and candidate/page cursors. It uses a separate output directory and refuses incompatible checkpoints. The tests construct temporary images and database rows. Do not execute the original audit or revised runner directly in CI.
+Revision 3 adds semantic checkpoint validation for hash-bucket keys, crowded buckets, representative membership, Hamming distances and candidate/page cursors. It uses a separate output directory and refuses incompatible checkpoints. The tests construct temporary images and database rows. Do not execute the original audit or revised runner against real data in public CI.
 
 Passing tests do not establish production data quality, test-split independence, semantic annotation accuracy or feasible worst-case runtime. Dense hash buckets can still require quadratic candidate processing. Validation checks the recorded state's consistency; it does not prove that arbitrary missing historical pairs are absent. Production audit and training require separate review.
 
@@ -23,3 +23,9 @@ The optional benchmark is synthetic-only:
 python -B benchmark_dense.py --sizes 128 256 512 1024
 ```
 It uses temporary SQLite files and validates actual counts against brute force. On one Linux cloud workspace, 1,024 same-hash representatives produced 523,776 pairs in 6.059 seconds and 16,691,200 SQLite bytes (excluding report CSVs). Random hashes and a common-chunk-only synthetic scenario produced no qualifying pairs. Results are illustrative, not a runtime prediction for the real dataset. The full real dataset has not been audited.
+
+## Revision 5: bounded cloud checkpoint transport
+
+The runner now accepts explicit `--dataset` and `--out` paths. The output must be disjoint from the source (neither an ancestor nor descendant). Resume rejects unexpected entries and non-regular, symlinked or hard-linked output files before opening the lock. `--max-image-batches N` and `--max-near-pages N` pause after committed transactions without publishing a completion report; use `--resume` on the same checkpoint with unchanged dataset identity, paths, source and dependency versions. The near workload and disk gates still apply. Schema 5 uses a separate output from schema 4; do not convert or overwrite old checkpoints. Limits bound transaction counts, not wall-clock duration or cumulative storage.
+
+The two-job GitHub Actions smoke test generates a small fixture from scratch, uploads only its fixture and paused checkpoints, then restores them on a fresh Ubuntu runner at the same absolute path. It resumes both phases and compares every CSV and all summary fields except elapsed time with an uninterrupted audit. Rerun both jobs together if the run attempt changes. Never use this public repository's artifact workflow for real data, model weights, identities, or production checkpoint contents. Real data requires separate authorized private storage and compute, and has not been audited.

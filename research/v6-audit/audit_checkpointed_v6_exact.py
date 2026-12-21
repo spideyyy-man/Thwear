@@ -1,4 +1,4 @@
-"""Wardrobe V6 exact-candidate checkpoint audit, revision 4, CPU only.
+"""Wardrobe V6 exact-candidate checkpoint audit, revision 5, CPU only.
 Separate schema/output; never resumes V1. No extraction/inference/training.
 New run: python -B audit_checkpointed_v6_exact.py
 Resume:  python -B audit_checkpointed_v6_exact.py --resume
@@ -23,9 +23,9 @@ from PIL import UnidentifiedImageError
 
 BASE = Path(__file__).resolve().parent
 ROOT = BASE / "restored_retry_01" / "dataset"
-OUT = BASE / "audit_checkpoint_04_exact"
+OUT = BASE / "audit_checkpoint_05_exact"
 SPLITS = ("train", "val", "test")
-SCHEMA = 4
+SCHEMA = 5
 PAGE = 256
 DENSE_LIMIT = 256
 MIN_FREE = 3 * 1024**3
@@ -51,6 +51,21 @@ def check_plain(path):
     if stat.S_ISLNK(s.st_mode) or getattr(s, "st_file_attributes", 0) & 0x400:
         raise RuntimeError(f"Symlink/reparse point refused: {path}")
     return s
+
+def check_output_files(out):
+    # Explicit output paths must not turn resume into a write-through to
+    # unrelated files, symlinks/reparse points or hard-linked source data.
+    reports = {"manifest.csv", "review_queue.csv", "exact_duplicates.csv",
+               "near_duplicate_candidates.csv", "orphan_labels.csv",
+               "class_distribution.csv", "audit_summary.json"}
+    allowed = reports | {name+".partial" for name in reports} | {
+        "runner.lock", "checkpoint.sqlite3", "checkpoint.sqlite3-journal"}
+    for p in out.iterdir():
+        if p.name not in allowed:
+            raise RuntimeError(f"Unrecognized output entry: {p.name}")
+        st = check_plain(p)
+        if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1:
+            raise RuntimeError(f"Unsafe checkpoint output entry: {p.name}")
 
 def scan_identity(root):
     """Return the same digest as V1 and an immutable path/byte-hash manifest."""
@@ -282,8 +297,9 @@ def validate_checkpoint(db,cfg,jobs,records):
     if phase in ("reports","summary_ready","complete") and nx!=len(reps):
         raise RuntimeError("Near scan incomplete in final phase")
 
-def images(db,jobs,batch,workers,out):
+def images(db,jobs,batch,workers,out,max_batches=None):
     start=meta(db,"image_next")
+    completed_batches=0
     with ThreadPoolExecutor(max_workers=workers) as pool:
         for i in range(start,len(jobs),batch):
             reserve(out)
@@ -305,6 +321,9 @@ def images(db,jobs,batch,workers,out):
                                 row["dhash"],row["label_sha256"],json_text(row)))
                 put(db,"image_next",i+len(chunk))
             print(f"Committed images {i+len(chunk)}/{len(jobs)}",flush=True)
+            completed_batches+=1
+            if max_batches is not None and completed_batches>=max_batches and i+len(chunk)<len(jobs):
+                return
     with db: put(db,"phase","near")
 
 def keys_for(v):
@@ -352,11 +371,12 @@ def near_gate(db,out,max_work):
         raise RuntimeError("Near-work disk estimate exceeds usable free space; checkpoint preserved.")
     return plan
 
-def near_scan(db,batch,out):
+def near_scan(db,batch,out,max_pages=None):
     # All five bucket memberships are retained: no silent cap. Deduplicate
     # candidates in SQL, step through bounded pages, persist each pair page and
     # cursor together. Every earlier representative sharing any chunk is tested.
     reps=representative_ids(db)
+    completed_pages=0
     while meta(db,"near_next")<len(reps):
         reserve(out)
         pos=meta(db,"near_next"); idx=reps[pos]
@@ -384,6 +404,9 @@ def near_scan(db,batch,out):
                 put(db,"near_next",pos+1); put(db,"near_pass",0); put(db,"near_after",-1)
         if not rows and stage==1 and ((pos+1)%batch==0 or pos+1==len(reps)):
             print(f"Committed exact near scan {pos+1}/{len(reps)}",flush=True)
+        completed_pages+=1
+        if max_pages is not None and completed_pages>=max_pages and meta(db,"near_next")<len(reps):
+            return
     with db: put(db,"phase","reports")
 
 def atomic_csv(path, fields, rows):
@@ -489,26 +512,35 @@ def publish_summary(db,out):
 def main():
     ap=argparse.ArgumentParser(__doc__)
     ap.add_argument("--resume",action="store_true")
+    ap.add_argument("--dataset",type=Path,default=ROOT,help="Existing immutable dataset directory")
+    ap.add_argument("--out",type=Path,default=OUT,help="Separate checkpoint directory")
+    ap.add_argument("--max-image-batches",type=int,help="Pause after this many committed image batches")
+    ap.add_argument("--max-near-pages",type=int,help="Pause after this many committed near-scan transactions")
     ap.add_argument("--batch",type=int,default=500)
     ap.add_argument("--workers",type=int,default=1)
     ap.add_argument("--images-only",action="store_true",help="Stop after image phase and report near-scan workload")
     ap.add_argument("--max-near-work",type=int,default=10_000_000,help="Maximum conservative candidate count; never silently truncates")
     args=ap.parse_args()
+    if any(n is not None and n<1 for n in (args.max_image_batches,args.max_near_pages)):
+        ap.error("chunk limits must be positive")
     if args.max_near_work<0: ap.error("max-near-work must be nonnegative")
     if not 1<=args.workers<=2 or not 1<=args.batch<=1000:
         ap.error("workers: 1-2, batch: 1-1000")
     if Path("/dev/nvidia0").exists() or Path("/proc/driver/nvidia/gpus").exists():
         raise RuntimeError("GPU runtime detected; CPU audit only")
-    check_plain(ROOT)
-    root=ROOT.resolve(); out=OUT.resolve()
-    if not ROOT.is_dir() or out==root or root in out.parents:
+    root_arg=args.dataset
+    out_arg=args.out
+    check_plain(root_arg)
+    root=root_arg.resolve(); out=out_arg.resolve()
+    if not root_arg.is_dir() or out==root or root in out.parents or out in root.parents:
         raise RuntimeError("Restored dataset missing or unsafe output path")
     if args.resume:
-        if not OUT.is_dir():
+        if not out_arg.is_dir():
             raise RuntimeError("No matching output directory; do not overwrite existing outputs")
     else:
-        OUT.mkdir(exist_ok=False)
-    check_plain(OUT)
+        out_arg.mkdir(exist_ok=False)
+    check_plain(out_arg)
+    check_output_files(out)
     # Interprocess lock survives normal checkpoint commits and releases on exit.
     lock=(out/"runner.lock").open("a+b")
     db=None
@@ -541,7 +573,11 @@ def main():
         elif not args.resume:
             raise RuntimeError("Existing checkpoint requires explicit resume")
         validate_checkpoint(db,cfg,jobs,records)
-        if meta(db,"phase")=="images": images(db,jobs,args.batch,args.workers,out)
+        if meta(db,"phase")=="images":
+            images(db,jobs,args.batch,args.workers,out,args.max_image_batches)
+        if meta(db,"phase")=="images":
+            print("CHECKPOINT_PAUSED "+json.dumps({"phase":"images","committed":meta(db,"image_next"),"total":len(jobs)}),flush=True)
+            return
         if args.images_only:
             if meta(db,"phase")!="near":
                 raise RuntimeError("Image-only plan requires a checkpoint in the near phase")
@@ -549,7 +585,10 @@ def main():
             return
         if meta(db,"phase")=="near":
             near_gate(db,out,args.max_near_work)
-            near_scan(db,args.batch,out)
+            near_scan(db,args.batch,out,args.max_near_pages)
+        if meta(db,"phase")=="near":
+            print("CHECKPOINT_PAUSED "+json.dumps({"phase":"near","committed":meta(db,"near_next"),"total":len(representative_ids(db))}),flush=True)
+            return
         if meta(db,"phase")=="reports": reports(db,root,out,cfg)
         elif meta(db,"phase") in ("summary_ready","complete"):
             publish_summary(db,out)

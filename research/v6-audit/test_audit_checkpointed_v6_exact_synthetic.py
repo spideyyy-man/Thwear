@@ -465,6 +465,62 @@ else:
             self.assertEqual(db.execute("SELECT COUNT(*) FROM buckets").fetchone()[0],5*258)
             self.assertEqual(runner.meta(db,"phase"),"reports")
 
+    def test_bounded_chunks_resume_to_identical_reports(self):
+        out=self.tmp/"chunked"
+        self.execute(out,extra=("--max-image-batches","1","--images-only"))
+        self.assertEqual(cursor(out,"phase"),"images")
+        self.assertEqual(cursor(out,"image_next"),2)
+        self.assertFalse((out/"audit_summary.json").exists())
+        for expected in (4,6,8):
+            self.execute(out,True,("--max-image-batches","1","--images-only"))
+            self.assertEqual(cursor(out,"image_next"),expected)
+        self.execute(out,True,("--max-image-batches","1","--images-only"))
+        self.assertEqual(cursor(out,"phase"),"near")
+        self.assertEqual(cursor(out,"image_next"),10)
+        for _ in range(100):
+            self.execute(out,True,("--max-near-pages","2"))
+            if cursor(out,"phase")=="complete":
+                break
+        self.assertEqual(cursor(out,"phase"),"complete")
+        full=self.tmp/"full"
+        self.execute(full)
+        self.assert_reports(out,full)
+
+    def test_explicit_paths_and_unsafe_output(self):
+        out=self.tmp/"cli"
+        with mock.patch.object(runner,"MIN_FREE",0), mock.patch.object(sys,"argv",[
+            "audit_checkpointed_v6_exact.py","--dataset",str(self.root),"--out",str(out),
+            "--images-only","--max-image-batches","1","--batch","2"]):
+            runner.main()
+        self.assertEqual(cursor(out,"image_next"),2)
+        for invalid in (self.root,self.root/"out",self.tmp):
+            with mock.patch.object(sys,"argv",[
+                "audit_checkpointed_v6_exact.py","--dataset",str(self.root),"--out",str(invalid)]):
+                with self.assertRaisesRegex(RuntimeError,"unsafe output path"):
+                    runner.main()
+
+    def test_resume_rejects_unrelated_output_before_writes(self):
+        out=self.tmp/"unrelated"
+        out.mkdir()
+        unrelated=out/"notes.txt"
+        unrelated.write_text("preserve",encoding="utf-8")
+        with self.assertRaisesRegex(RuntimeError,"Unrecognized output entry"):
+            self.execute(out,True)
+        self.assertEqual(unrelated.read_text(encoding="utf-8"),"preserve")
+        self.assertEqual(list(out.iterdir()),[unrelated])
+
+    def test_resume_rejects_hardlinked_lock(self):
+        out=self.tmp/"hardlink"
+        out.mkdir()
+        source=self.root/"labels"/"train"/"01.txt"
+        try:
+            os.link(source,out/"runner.lock")
+        except OSError as e:
+            self.skipTest(f"Hard links unavailable: {e}")
+        with self.assertRaisesRegex(RuntimeError,"Unsafe checkpoint output entry"):
+            self.execute(out,True)
+        self.assertFalse((out/"checkpoint.sqlite3").exists())
+
     def test_image_only_and_work_budget_gate(self):
         out=self.tmp/"budget"
         self.execute(out,extra=("--images-only",))

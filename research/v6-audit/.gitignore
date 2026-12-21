@@ -6,3 +6,5 @@
 !test_audit_checkpointed_v6_exact_synthetic.py
 !requirements-test.txt
 !benchmark_dense.py
+
+!cloud_fixture_transfer.py
