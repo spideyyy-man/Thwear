@@ -19,7 +19,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        include:
+          - os: ubuntu-latest
+            python: '3.12'
+          - os: windows-latest
+            python: '3.12'
+          - os: windows-latest
+            python: '3.13'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 5
     defaults:
@@ -31,7 +37,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
-          python-version: '3.12'
+          python-version: ${{ matrix.python }}
       - run: python -m pip install -r requirements-test.txt
       - run: python -B -c "from shapely.geometry import Polygon; from PIL import Image"
       - run: python -B -m unittest -v test_audit_checkpointed_v6_exact_synthetic
