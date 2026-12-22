@@ -29,3 +29,13 @@ It uses temporary SQLite files and validates actual counts against brute force. 
 The runner now accepts explicit `--dataset` and `--out` paths. The output must be disjoint from the source (neither an ancestor nor descendant). Resume rejects unexpected entries and non-regular, symlinked or hard-linked output files before opening the lock. `--max-image-batches N` and `--max-near-pages N` pause after committed transactions without publishing a completion report; use `--resume` on the same checkpoint with unchanged dataset identity, paths, source and dependency versions. The near workload and disk gates still apply. Schema 5 uses a separate output from schema 4; do not convert or overwrite old checkpoints. Limits bound transaction counts, not wall-clock duration or cumulative storage.
 
 The two-job GitHub Actions smoke test generates a small fixture from scratch, uploads only its fixture and paused checkpoints, then restores them on a fresh Ubuntu runner at the same absolute path. It resumes both phases and compares every CSV and all summary fields except elapsed time with an uninterrupted audit. Rerun both jobs together if the run attempt changes. Never use this public repository's artifact workflow for real data, model weights, identities, or production checkpoint contents. Real data requires separate authorized private storage and compute, and has not been audited.
+
+## Conservative cleaning plan (source-only)
+
+After a **complete revision 5 audit**, the following command creates a separate plan; it never modifies or copies the source data:
+
+```
+python -B clean_plan.py --audit /private/finished_audit --out /private/new_cleaning_plan
+```
+
+It verifies the completed checkpoint and report hashes, marks blocking errors for quarantine, marks all other reported issues and exact-label conflicts for manual review, and retains at most one clean candidate per exact-pixel group. A clean test candidate takes priority over validation, then training; existing split membership never changes. Potential near-duplicates are flagged, not automatically deleted. The output is a plan for review, not a cleaned dataset or a training authorization. The source stays immutable. All real audit inputs and reports must remain in private storage; this public CI executes only generated fixtures and never uploads real cleaning plans.

@@ -8,3 +8,5 @@
 !benchmark_dense.py
 
 !cloud_fixture_transfer.py
+!clean_plan.py
+!test_clean_plan_synthetic.py
