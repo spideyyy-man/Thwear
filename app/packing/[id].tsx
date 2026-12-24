@@ -1,7 +1,8 @@
 ﻿import React, { useCallback, useMemo, useState } from 'react';
-import { Pressable, View } from 'react-native';
+import { Alert, Pressable, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
+import { serialQueue } from '../../src/db/serialize';
 import { useDb } from '../../src/providers/DatabaseProvider';
 import {
   AppText,
@@ -18,7 +19,7 @@ import { GarmentPicker } from '../../src/components/GarmentPicker';
 import { GarmentThumb } from '../../src/components/GarmentThumb';
 import { PackingForm, packingFormFrom, type PackingFormState } from '../../src/components/PackingForm';
 import { useUndo } from '../../src/components/Undo';
-import { LoadError, cancelEdit, confirmDestructive, useAction, useLoad, useUnsavedGuard } from '../../src/components/screen-helpers';
+import { LoadError, cancelEdit, confirmDestructive, errorText, useAction, useLoad, useUnsavedGuard } from '../../src/components/screen-helpers';
 import { numeric, radius, spacing, useTheme } from '../../src/theme';
 import { packedLabel, packingDates, tripDays } from '../../src/features/packing/display';
 import { validatePackingList } from '../../src/features/packing/validation';
@@ -106,6 +107,7 @@ export default function PackingListScreen() {
   const [picking, setPicking] = useState(false);
   const [picked, setPicked] = useState<string[]>([]);
   const { busy, run } = useAction();
+  const [ticks] = useState(serialQueue);
 
   const fetcher = useCallback(async () => {
     const [entry, all] = await Promise.all([packing.get(id), garments.list(-1)]);
@@ -181,11 +183,9 @@ export default function PackingListScreen() {
     }, 'Could not add the clothes');
   };
 
+  // Queued rather than ignored while busy, so ticking several items quickly loses none.
   const setPacked = (garmentId: string, packed: boolean) =>
-    void run(async () => {
-      await packing.setPacked(id, garmentId, packed);
-      reload();
-    }, 'Could not update the tick');
+    void ticks(() => packing.setPacked(id, garmentId, packed)).then(reload, (e) => Alert.alert('Could not update the tick', errorText(e)));
 
   const setAll = (packed: boolean) =>
     void run(async () => {

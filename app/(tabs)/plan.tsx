@@ -1,4 +1,4 @@
-import React, { useCallback, useState } from 'react';
+import React, { useEffect, useCallback, useState } from 'react';
 import { Alert, FlatList, Modal, Pressable, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
@@ -37,6 +37,11 @@ export default function PlanScreen() {
   const week = weekOf(day);
   const from = week[0]!;
   const to = week[6]!;
+
+  // The tab stays mounted, so a day opened from history arrives as a changed parameter.
+  useEffect(() => {
+    if (typeof params.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(params.date)) setDay(params.date);
+  }, [params.date]);
 
   const fetcher = useCallback(async () => {
     const now = toDateKey(new Date());
@@ -98,14 +103,16 @@ export default function PlanScreen() {
     void run(async () => {
       setAllGarments(await garments.query({ limit: -1 }));
       setPicks([]);
-      setAdHocNote('');
+      setAdHocNote(wear?.note ?? '');
       setChoosing('adhoc');
     }, 'Could not load your garments');
 
   const togglePick = (id: string) =>
     setPicks((p) => (p.includes(id) ? p.filter((x) => x !== id) : [...p, id]));
 
-  const logAdHoc = () =>
+  // Replacing a recorded outfit asks first; adding to an empty day does not.
+  const logAdHoc = () => (wear?.outfit_id ? confirmDestructive('Replace what you recorded?', 'The outfit saved for this day is replaced by the clothes you picked.', 'Replace', saveAdHoc) : saveAdHoc());
+  const saveAdHoc = () =>
     void run(async () => {
       await wore(() => planner.markWornGarments(day, picks, adHocNote.trim() || null, nowIso(), { replace: true }));
       setChoosing(null);

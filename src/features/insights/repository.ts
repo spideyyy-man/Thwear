@@ -61,7 +61,7 @@ export async function loadInsights(db: SQLiteDB, limit = 5, today = toDateKey(ne
   const totals = await db.getFirstAsync<{ garments: number; available: number; outfits: number; days: number; never: number }>(
     `SELECT (SELECT COUNT(*) FROM garments WHERE retired_at IS NULL) AS garments,
             (SELECT COUNT(*) FROM garments WHERE available = 1 AND retired_at IS NULL) AS available,
-            (SELECT COUNT(*) FROM outfits) AS outfits,
+            (SELECT COUNT(*) FROM outfits WHERE archived_at IS NULL) AS outfits,
             (SELECT COUNT(*) FROM wear_log) AS days,
             (SELECT COUNT(*) ${NEVER}) AS never`,
   );

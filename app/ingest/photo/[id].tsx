@@ -3,6 +3,7 @@ import { Alert, Pressable, View } from 'react-native';
 import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useUndo } from '../../../src/components/Undo';
 import { useDb } from '../../../src/providers/DatabaseProvider';
 import { AppText, Button, LoadingView, Rule, Screen, SectionHeader } from '../../../src/components/ui';
 import { numeric, radius, spacing, useTheme } from '../../../src/theme';
@@ -18,6 +19,7 @@ import { LoadError, useLoad } from '../../../src/components/screen-helpers';
 export default function ImportedPhotoScreen() {
   const t = useTheme();
   const router = useRouter();
+  const undo = useUndo();
   const { id } = useLocalSearchParams<{ id: string }>();
   const { ingestion, garments } = useDb();
   const [busy, setBusy] = useState(false);
@@ -50,6 +52,7 @@ export default function ImportedPhotoScreen() {
         onPress: async () => {
           setBusy(true);
           try {
+            undo.flush();
             const { orphanImagePath, blockedByGarment } = await ingestion.deleteImport(rec!.id);
             if (blockedByGarment) {
               Alert.alert(

@@ -75,7 +75,12 @@ export async function exportBackup(
       handle.close();
     }
     const target = folder.createFile(name, password ? 'application/octet-stream' : 'application/zip');
-    copyFileInChunks(temp, target);
+    try {
+      copyFileInChunks(temp, target);
+    } catch (e) {
+      target.delete(); // a truncated file must not pass for a backup
+      throw e;
+    }
     return { name, manifest };
   } finally {
     if (temp.exists) temp.delete();

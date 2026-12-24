@@ -1,4 +1,4 @@
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useRef, useState } from 'react';
 import { Alert, Pressable, ScrollView, View } from 'react-native';
 import { Image } from 'expo-image';
 import * as ImagePicker from 'expo-image-picker';
@@ -96,8 +96,11 @@ export default function IngestScreen() {
     });
   }
 
+  const importing = useRef(false);
+
   async function runImport() {
-    if (picked.length === 0) return;
+    if (picked.length === 0 || importing.current) return;
+    importing.current = true;
     setBusy(true);
     setProgress({ done: 0, total: picked.length });
     try {
@@ -117,6 +120,7 @@ export default function IngestScreen() {
       // selection intact so nothing is lost and the user can try again.
       Alert.alert('Import failed', e instanceof Error ? e.message : String(e));
     } finally {
+      importing.current = false;
       setBusy(false);
     }
   }

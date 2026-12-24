@@ -21,7 +21,7 @@ export class CollectionRepository {
 
   /** Returns the id; an existing name (any capitals) is reused. */
   async create(id: string, name: string, createdAt: string): Promise<string> {
-    const clean = name.trim().slice(0, COLLECTION_NAME_MAX);
+    const clean = Array.from(name.trim()).slice(0, COLLECTION_NAME_MAX).join('');
     if (!clean) throw new Error('Give the collection a name.');
     const existing = await this.db.getFirstAsync<{ id: string }>('SELECT id FROM collections WHERE name = ?', [clean]);
     if (existing) return existing.id;

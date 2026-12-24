@@ -110,7 +110,7 @@ export class PackingRepository {
     await this.db.withTransactionAsync(async () => {
       const r = await this.db.runAsync(
         `INSERT INTO packing_lists (id, name, note, created_at)
-         SELECT ?, name || ' (copy)', note, ? FROM packing_lists WHERE id = ?`,
+         SELECT ?, substr(name, 1, 53) || ' (copy)', note, ? FROM packing_lists WHERE id = ?`,
         [newListId, createdAt, id],
       );
       if (r.changes === 0) throw new Error('That list no longer exists.');

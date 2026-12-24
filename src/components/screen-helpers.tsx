@@ -1,6 +1,6 @@
 /** Shared screen behaviour: focus loading with a visible error, safe actions, unsaved-change guard. */
-import React, { useCallback, useRef, useState } from 'react';
-import { Alert } from 'react-native';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Alert, AppState } from 'react-native';
 import { useFocusEffect, useNavigation, usePreventRemove } from 'expo-router';
 import { Button, EmptyState } from './ui';
 
@@ -35,7 +35,10 @@ export function useLoad<T>(fetcher: () => Promise<T>) {
     useCallback(() => {
       reload();
       listeners.add(reload);
+      // Coming back to the app may mean a new day, or changes made elsewhere.
+      const resumed = AppState?.addEventListener('change', (s) => s === 'active' && reload());
       return () => {
+        resumed?.remove();
         listeners.delete(reload);
         latest.current++;
       };
@@ -93,6 +96,10 @@ export function cancelEdit(dirty: boolean, discard: () => void) {
 export function useUnsavedGuard(dirty: boolean) {
   const navigation = useNavigation();
   const saved = useRef(false);
+  // A screen that stays open after a save must guard the next edit again.
+  useEffect(() => {
+    if (!dirty) saved.current = false;
+  }, [dirty]);
   usePreventRemove(dirty, ({ data }) => {
     if (saved.current) {
       navigation.dispatch(data.action);

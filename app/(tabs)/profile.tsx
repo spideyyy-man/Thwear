@@ -66,6 +66,11 @@ export default function ProfileScreen() {
       Alert.alert('Backup saved', `${name}\n${plural(manifest.counts.garments ?? 0, 'garment')}, ${plural(manifest.assets.length, 'photo')}.${missing}`);
     }, 'Backup failed');
 
+  /** The picked copy may be unencrypted: do not leave it in the cache. */
+  const discard = (file: BackupFile) => {
+    if (file.exists) file.delete();
+  };
+
   /** Show what is in the file and let the user choose how to bring it in. */
   const preview = (file: BackupFile, password: string) =>
     run(async () => {
@@ -75,7 +80,7 @@ export default function ProfileScreen() {
         `${plural(manifest.counts.garments ?? 0, 'garment')}, ${plural(manifest.counts.outfits ?? 0, 'outfit')}, ${plural(manifest.assets.length, 'photo')}\n\n` +
         'Add keeps everything here and brings in what is missing. Replace removes what is here first.';
       Alert.alert('Restore backup', summary, [
-        { text: 'Cancel', style: 'cancel' },
+        { text: 'Cancel', style: 'cancel', onPress: () => discard(file) },
         { text: 'Add', onPress: () => void add(file, password) },
         {
           text: 'Replace',
@@ -174,7 +179,10 @@ export default function ProfileScreen() {
       <PasswordModal
         visible={unlocking != null}
         choosing={false}
-        onClose={() => setUnlocking(null)}
+        onClose={() => {
+          if (unlocking) discard(unlocking);
+          setUnlocking(null);
+        }}
         onSubmit={(password) => {
           const file = unlocking;
           setUnlocking(null);

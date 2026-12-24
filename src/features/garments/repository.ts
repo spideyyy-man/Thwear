@@ -1,4 +1,5 @@
 import type { SQLiteDB } from '../../db/port';
+import { likeTerm } from '../../db/like';
 import { newId } from '../../services/ids';
 import type { Garment, GarmentQuery, GarmentUpdate, MacroCount, NewGarment, RetireReason } from './types';
 
@@ -103,11 +104,11 @@ export class GarmentRepository {
   }
 
   async search(query: string): Promise<Garment[]> {
-    const like = `%${query.trim()}%`;
+    const like = likeTerm(query.trim());
     return this.db.getAllAsync<Garment>(
       `SELECT g.* FROM garments g
          LEFT JOIN garment_classes c ON c.id = g.class_id
-        WHERE g.retired_at IS NULL AND (g.name LIKE ? OR g.color LIKE ? OR REPLACE(c.name, '_', ' ') LIKE ?)
+        WHERE g.retired_at IS NULL AND (g.name LIKE ? ESCAPE '\\' OR g.color LIKE ? ESCAPE '\\' OR REPLACE(c.name, '_', ' ') LIKE ? ESCAPE '\\')
         ORDER BY g.created_at DESC`,
       [like, like, like],
     );
@@ -123,10 +124,10 @@ export class GarmentRepository {
     const params: (string | number | null)[] = [];
     const search = q.search?.trim();
     if (search) {
-      const like = `%${search}%`;
+      const like = likeTerm(search);
       where.push(
-        "(g.name LIKE ? OR g.color LIKE ? OR REPLACE(c.name, '_', ' ') LIKE ? OR EXISTS " +
-          "(SELECT 1 FROM garment_attributes a WHERE a.garment_id = g.id AND a.key IN ('brand', 'pattern') AND a.value LIKE ?))",
+        "(g.name LIKE ? ESCAPE '\\' OR g.color LIKE ? ESCAPE '\\' OR REPLACE(c.name, '_', ' ') LIKE ? ESCAPE '\\' OR EXISTS " +
+          "(SELECT 1 FROM garment_attributes a WHERE a.garment_id = g.id AND a.key IN ('brand', 'pattern') AND a.value LIKE ? ESCAPE '\\'))",
       );
       params.push(like, like, like, like);
     }
@@ -417,16 +418,17 @@ export class GarmentRepository {
    * Owned garments that have sat unused: added before `addedBefore` and either never worn or last worn
    * before `wornBefore`. Never-worn come first, then longest ago. Days are 'YYYY-MM-DD'.
    */
-  async unworn(addedBefore: string, wornBefore: string): Promise<(Garment & { last_worn: string | null })[]> {
+  async unworn(addedBefore: string, wornBefore: string, keptSince = '9999'): Promise<(Garment & { last_worn: string | null })[]> {
     return this.db.getAllAsync<Garment & { last_worn: string | null }>(
       `SELECT g.*, MAX(w.date) AS last_worn FROM garments g
          LEFT JOIN wear_log_garments wg ON wg.garment_id = g.id
          LEFT JOIN wear_log w ON w.id = wg.wear_id
         WHERE g.retired_at IS NULL AND substr(g.created_at, 1, 10) <= ?
+          AND NOT EXISTS (SELECT 1 FROM garment_attributes a WHERE a.garment_id = g.id AND a.key = 'kept_at' AND a.value >= ?)
         GROUP BY g.id
        HAVING MAX(w.date) IS NULL OR MAX(w.date) < ?
         ORDER BY MAX(w.date) IS NOT NULL, MAX(w.date), g.created_at, g.id`,
-      [addedBefore, wornBefore],
+      [addedBefore, keptSince, wornBefore],
     );
   }
 

@@ -13,6 +13,7 @@ import { addDays, fromDateKey, toDateKey, weekOf } from '../src/features/planner
 import { loadInsights } from '../src/features/insights/repository';
 import { createBackup, inspectBackup, restoreBackup, BACKUP_TABLES, type BackupFiles } from '../src/features/backup/backup';
 import type { ByteReader, ByteWriter } from '../src/features/backup/zip';
+import { csvField } from '../src/features/export/csv';
 import { rebaseImagePaths, unusedRestoreDirs } from '../src/features/backup/paths';
 import { NO_TRIM, cropRect, trimBy } from '../src/features/garments/crop';
 import { randomBytes } from 'node:crypto';
@@ -524,7 +525,19 @@ async function main() {
     const { c, mem } = await seeded();
     const { bytes } = await backupOf(c, mem.files);
     await restoreBackup(c.db, mem.files, reader(bytes), ROOT, '111');
-    assert.deepEqual(await unusedRestoreDirs(c.db, ROOT, ['originals', 'restored-111', 'restored-222', 'processed']), [ROOT + 'restored-222/']);
+    assert.deepEqual(await unusedRestoreDirs(c.db, ROOT, ['originals', 'restored-111', 'restored-222-k3j9ab', 'processed']), [ROOT + 'restored-222-k3j9ab/']);
+  });
+
+  await check('search text is literal: % and _ are not wildcards', async () => {
+    const { c } = await seeded();
+    assert.deepEqual(await c.garments.search('%'), []);
+    assert.deepEqual(await c.garments.query({ search: '_' }), []);
+  });
+
+  await check('csv: text a spreadsheet would run as a formula is neutralised, numbers are not', () => {
+    assert.equal(csvField('=1+1'), "'=1+1");
+    assert.equal(csvField('@SUM(A1)'), "'@SUM(A1)");
+    assert.equal(csvField(-5), '-5');
   });
 
   await check('crop: always stays inside the photo and keeps at least a fifth', () => {

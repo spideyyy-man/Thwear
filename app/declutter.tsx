@@ -20,11 +20,8 @@ export default function DeclutterScreen() {
 
   const fetcher = useCallback(async () => {
     const today = toDateKey(new Date());
-    const candidates = await garments.unworn(addDays(today, -90), addDays(today, -365));
     // "Keep" silences a piece for six months.
-    const keptSince = addDays(today, -180);
-    const attrs = await Promise.all(candidates.map((g) => garments.getAttributes(g.id)));
-    return candidates.filter((_, i) => (attrs[i]!.kept_at ?? '') < keptSince);
+    return garments.unworn(addDays(today, -90), addDays(today, -365), addDays(today, -180));
   }, [garments]);
   const { data, error, reload } = useLoad(fetcher);
 

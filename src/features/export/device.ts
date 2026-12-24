@@ -44,7 +44,12 @@ export async function exportCsv(
     // A UTF-8 BOM makes Excel show accented names and notes correctly instead of mojibake.
     temp.write(`\uFEFF${csv}`);
     const target = folder.createFile(name, 'text/csv');
-    copyFileInChunks(temp, target);
+    try {
+      copyFileInChunks(temp, target);
+    } catch (e) {
+      target.delete(); // a truncated file must not pass for a complete export
+      throw e;
+    }
     return { name, rows };
   } finally {
     if (temp.exists) temp.delete();

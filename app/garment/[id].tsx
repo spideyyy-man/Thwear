@@ -83,7 +83,10 @@ export default function GarmentDetailScreen() {
       return;
     }
     void run(async () => {
-      await garments.updateWithAttributes(id, changes.patch, changes.attrs, nowIso());
+      // A price typed without a code is in the currency used last time, as when adding.
+      const patch = { ...changes.patch };
+      if (patch.purchase_price_cents != null && !form.currency.trim()) patch.purchase_currency = await prefs.get('last_currency');
+      await garments.updateWithAttributes(id, patch, changes.attrs, nowIso());
       setForm(null);
       reload();
     }, 'Could not save');
@@ -169,7 +172,6 @@ export default function GarmentDetailScreen() {
         Alert.alert('Could not duplicate', 'This garment no longer exists.');
         return;
       }
-      allowLeave();
       router.push(`/garment/${created}`);
     }, 'Could not duplicate');
 

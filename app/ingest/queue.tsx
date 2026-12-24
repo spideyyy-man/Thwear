@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, View } from 'react-native';
 import { Image } from 'expo-image';
 import { useFocusEffect, useRouter } from 'expo-router';
+import { useUndo } from '../../src/components/Undo';
 import { useDb } from '../../src/providers/DatabaseProvider';
 import { AppText, Button, Field, EmptyState, LoadingView, Rule, Screen, TextField } from '../../src/components/ui';
 import { ClassPicker } from '../../src/components/ClassPicker';
@@ -25,6 +26,7 @@ import type { IngestionListItem } from '../../src/features/ingestion/types';
 export default function ImportQueueScreen() {
   const t = useTheme();
   const router = useRouter();
+  const undo = useUndo();
   const { garments, ingestion } = useDb();
 
   const [queue, setQueue] = useState<IngestionListItem[] | null>(null);
@@ -109,6 +111,7 @@ export default function ImportQueueScreen() {
     confirmDestructive('Remove this photo', 'It is deleted from your imported photos. This cannot be undone.', 'Remove', () => {
       void (async () => {
         try {
+          undo.flush();
           const { orphanImagePath } = await ingestion.deleteImport(id);
           if (orphanImagePath) await ImageService.deleteFile(orphanImagePath);
           setQueue((prev) => (prev ?? []).filter((r) => r.id !== id));

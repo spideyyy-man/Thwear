@@ -1,4 +1,5 @@
 import type { SQLiteDB } from '../../db/port';
+import { likeTerm } from '../../db/like';
 import type { Garment } from '../garments/types';
 import type { NewOutfit, Outfit, OutfitSort, OutfitSummary, OutfitWithGarments } from './types';
 import { OUTFIT_NAME_MAX } from './validation';
@@ -98,7 +99,7 @@ export class OutfitRepository {
     if (!src) throw new Error('Outfit not found.');
     await this.create(
       {
-        id: newOutfitId, name: `${src.name.slice(0, OUTFIT_NAME_MAX - 7)} (copy)`, notes: src.notes,
+        id: newOutfitId, name: `${Array.from(src.name).slice(0, OUTFIT_NAME_MAX - 7).join('')} (copy)`, notes: src.notes,
         occasion: src.occasion, image_path: src.image_path, created_at: now, updated_at: now,
       },
       src.garments.map((g) => g.id),
@@ -122,8 +123,8 @@ export class OutfitRepository {
     else if (archived === 'archived') where.push('o.archived_at IS NOT NULL');
     const search = q.search?.trim();
     if (search) {
-      where.push("(o.name LIKE ? OR COALESCE(o.notes, '') LIKE ?)");
-      params.push(`%${search}%`, `%${search}%`);
+      where.push("(o.name LIKE ? ESCAPE '\\' OR COALESCE(o.notes, '') LIKE ? ESCAPE '\\')");
+      params.push(likeTerm(search), likeTerm(search));
     }
     if (q.occasion) {
       where.push('o.occasion = ?');

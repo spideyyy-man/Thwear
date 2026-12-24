@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState, useRef } from 'react';
 import { Alert, View } from 'react-native';
 import { Image } from 'expo-image';
 import * as ImagePicker from 'expo-image-picker';
@@ -100,8 +100,14 @@ export default function NewGarmentScreen() {
     }
   }
 
+  const failedToPick = (e: unknown) => Alert.alert('Could not get the photo', e instanceof Error ? e.message : String(e));
+
   async function pickImage() {
-    applyPicked(await ImagePicker.launchImageLibraryAsync({ quality: 0.9, mediaTypes: ['images'], allowsEditing: true }));
+    try {
+      applyPicked(await ImagePicker.launchImageLibraryAsync({ quality: 0.9, mediaTypes: ['images'], allowsEditing: true }));
+    } catch (e) {
+      failedToPick(e);
+    }
   }
 
   async function takePhoto() {
@@ -110,7 +116,11 @@ export default function NewGarmentScreen() {
       Alert.alert('Camera access needed', 'Enable camera access in Settings to photograph a garment.');
       return;
     }
-    applyPicked(await ImagePicker.launchCameraAsync({ quality: 0.9, allowsEditing: true }));
+    try {
+      applyPicked(await ImagePicker.launchCameraAsync({ quality: 0.9, allowsEditing: true }));
+    } catch (e) {
+      failedToPick(e);
+    }
   }
 
   // A photo that arrived from an import is not an edit by itself.
@@ -135,8 +145,17 @@ export default function NewGarmentScreen() {
     options.reload();
   }
 
+  const savingRef = useRef(false);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
   async function save(addAnother = false) {
-    if (saving) return;
+    if (savingRef.current) return;
     const check = validateGarment({ hasPhoto: imageUri != null, classId, color });
     if (!check.ok) {
       Alert.alert('Almost there', check.errors.join('\n'));
@@ -155,6 +174,7 @@ export default function NewGarmentScreen() {
       Alert.alert('Check the currency', 'Enter the currency as a three-letter code, e.g. USD.');
       return;
     }
+    savingRef.current = true;
     setSaving(true);
     try {
       const id = newId();
@@ -214,11 +234,14 @@ export default function NewGarmentScreen() {
         another();
         return;
       }
+      // Backing out while the save ran must not replace whatever screen is open now.
+      if (!mounted.current) return;
       allowLeave();
       router.replace(`/garment/${id}`);
     } catch (e) {
       Alert.alert('Could not save', e instanceof Error ? e.message : String(e));
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   }

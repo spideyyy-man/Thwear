@@ -4,8 +4,8 @@
  * A field is quoted when it contains a comma, a double quote, a carriage return or a line feed,
  * and also when it begins or ends with whitespace, so a spreadsheet cannot silently trim it.
  * Embedded quotes are doubled. Records end with CRLF, which Excel, Numbers and Sheets all read.
- * Values are written exactly as stored: nothing is re-encoded or prefixed, so a field survives
- * the round trip unchanged.
+ * Values are written as stored, with one exception: text a spreadsheet would run as a formula
+ * (starting = + - @, tab or return) gets a leading apostrophe.
  */
 
 const NEEDS_QUOTES = /[",\r\n]/;
@@ -13,7 +13,8 @@ const NEEDS_QUOTES = /[",\r\n]/;
 /** One cell, ready to be joined with a comma. Null and undefined become an empty cell. */
 export function csvField(value: string | number | null | undefined): string {
   if (value == null) return '';
-  const text = String(value);
+  const raw = String(value);
+  const text = typeof value === 'string' && /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
   if (!NEEDS_QUOTES.test(text) && text.trim() === text) return text;
   return `"${text.replace(/"/g, '""')}"`;
 }
