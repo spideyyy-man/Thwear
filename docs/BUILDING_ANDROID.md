@@ -14,7 +14,9 @@ Use a real copy rather than a directory junction. Expo's bundler rejects a proje
 JavaScript bundle step. `robocopy` a copy instead (include `node_modules`; exclude nothing else):
 
 ```powershell
-robocopy "D:\spideyy\Software Development\wardrobe-os\apps\mobile" C:\thwear /MIR /XD android ios
+$src = "D:\spideyy\Software Development\wardrobe-os\apps\mobile"
+# Full paths: a bare "android" would also skip the android folders inside node_modules.
+robocopy $src C:\thwear /MIR /XD "$src\android" "$src\ios"
 cd C:\thwear
 npx expo prebuild --platform android --clean
 ```
