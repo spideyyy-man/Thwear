@@ -59,7 +59,7 @@ export default function OutfitsScreen() {
         ListHeaderComponentStyle={{ gap: spacing.md }}
         ListHeaderComponent={
           <View style={{ gap: spacing.md }}>
-            <ScreenHeader rule title="Outfits" action={<Button title="+ New" onPress={() => router.push('/outfit/new')} />} />
+            <ScreenHeader rule title="Outfits" action={<Button title="+ New" accessibilityLabel="New outfit" onPress={() => router.push('/outfit/new')} />} />
             <TextField value={search} onChangeText={setSearch} placeholder="Search outfits" />
             {data && data.groups.length > 0 ? (
               <View style={{ gap: spacing.md }}>

@@ -7,7 +7,7 @@ import { AppText, Button, Card, EmptyState, Rule, Screen, ScreenHeader, SectionH
 import { GarmentThumb } from '../src/components/GarmentThumb';
 import { OutfitComposition } from '../src/components/OutfitComposition';
 import { FadeIn, PressableScale } from '../src/components/motion';
-import { errorText } from '../src/components/screen-helpers';
+import { LoadError, errorText } from '../src/components/screen-helpers';
 import { numeric, spacing, useTheme } from '../src/theme';
 import { garmentLabel } from '../src/features/garments/display';
 import { classById, prettyName } from '../src/taxonomy/taxonomy';
@@ -35,6 +35,7 @@ export default function SearchScreen() {
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<Results | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
   const term = query.trim();
 
   useEffect(() => {
@@ -60,7 +61,7 @@ export default function SearchScreen() {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [term, garments, outfits]);
+  }, [term, attempt, garments, outfits]);
 
   // A finished search for an older term must not be shown under a newer one.
   const current = results && results.term === term ? results : null;
@@ -117,6 +118,7 @@ export default function SearchScreen() {
       <FadeIn style={{ gap: spacing.lg }}>
         <ScreenHeader rule title="Search" subtitle="Garments and outfits, on this device" />
         <TextField
+          clearable
           value={query}
           onChangeText={setQuery}
           placeholder="Name, colour, brand or outfit"
@@ -125,7 +127,7 @@ export default function SearchScreen() {
           autoCapitalize="none"
         />
 
-        {failure ? <AppText variant="caption" color={t.danger}>{failure}</AppText> : null}
+        {failure ? <LoadError message={failure} onRetry={() => { setFailure(null); setAttempt((n) => n + 1); }} /> : null}
 
         {term === '' ? (
           <Card style={{ gap: spacing.sm }}>

@@ -2,14 +2,13 @@ import React, { useCallback, useState } from 'react';
 import { Alert, Pressable, View } from 'react-native';
 import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
-import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useDb } from '../../../src/providers/DatabaseProvider';
 import { AppText, Button, LoadingView, Rule, Screen, SectionHeader } from '../../../src/components/ui';
 import { numeric, radius, spacing, useTheme } from '../../../src/theme';
 import { ImageService } from '../../../src/services/images';
 import { garmentLabel } from '../../../src/features/garments/display';
-import type { Garment } from '../../../src/features/garments/types';
-import type { IngestionRecord } from '../../../src/features/ingestion/types';
+import { LoadError, useLoad } from '../../../src/components/screen-helpers';
 
 /**
  * Full-screen preview of a single imported photo: the image, when/where it came from, the garments
@@ -21,29 +20,17 @@ export default function ImportedPhotoScreen() {
   const router = useRouter();
   const { id } = useLocalSearchParams<{ id: string }>();
   const { ingestion, garments } = useDb();
-  const [linked, setLinked] = useState<Garment[]>([]);
-  const [rec, setRec] = useState<IngestionRecord | null>(null);
-  const [loaded, setLoaded] = useState(false);
   const [busy, setBusy] = useState(false);
 
-  const load = useCallback(() => {
-    let active = true;
-    (async () => {
-      const row = id ? await ingestion.getById(id) : null;
-      const made = row ? await garments.listByIngestion(row.id) : [];
-      if (!active) return;
-      setLinked(made);
-      setRec(row);
-      setLoaded(true);
-    })();
-    return () => {
-      active = false;
-    };
+  const fetcher = useCallback(async () => {
+    const row = id ? await ingestion.getById(id) : null;
+    return { rec: row, linked: row ? await garments.listByIngestion(row.id) : [] };
   }, [id, ingestion, garments]);
+  const { data, error, reload } = useLoad(fetcher);
 
-  useFocusEffect(load);
-
-  if (!loaded) return <LoadingView />;
+  if (error) return <Screen><LoadError message={error} onRetry={reload} /></Screen>;
+  if (!data) return <LoadingView />;
+  const { rec, linked } = data;
   if (!rec) {
     return (
       <Screen>

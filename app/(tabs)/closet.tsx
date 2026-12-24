@@ -1,5 +1,5 @@
 import React, { useCallback, useRef, useState } from 'react';
-import { BackHandler, FlatList, View } from 'react-native';
+import { BackHandler, FlatList, KeyboardAvoidingView, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect, useRouter, useScrollToTop } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -142,6 +142,7 @@ export default function ClosetScreen() {
 
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: t.bg }} edges={['top']}>
+     <KeyboardAvoidingView style={{ flex: 1 }} behavior="padding" enabled={bulkField != null}>
       <View style={{ paddingHorizontal: spacing.lg, paddingTop: spacing.lg, gap: spacing.md, paddingBottom: spacing.xs }}>
         <ScreenHeader
           rule
@@ -152,14 +153,14 @@ export default function ClosetScreen() {
             ) : (
               <View style={{ flexDirection: 'row', gap: spacing.sm }}>
                 {items.length > 0 && !filters.retired ? <Button title="Select" variant="ghost" onPress={() => setSelected(new Set())} /> : null}
-                <Button title="+ Add" variant="secondary" onPress={() => router.push('/garment/new')} />
+                <Button title="+ Add" accessibilityLabel="Add a garment" variant="secondary" onPress={() => router.push('/garment/new')} />
               </View>
             )
           }
         />
         <View style={{ flexDirection: 'row', gap: spacing.sm }}>
           <View style={{ flex: 1 }}>
-            <TextField value={query} onChangeText={setQuery} placeholder="Search name, colour, brand or type" />
+            <TextField clearable value={query} onChangeText={setQuery} placeholder="Search name, colour, brand or type" />
           </View>
           <Button title={active ? `Filter (${active})` : 'Filter'} variant="secondary" onPress={() => setFiltering(true)} />
         </View>
@@ -174,6 +175,7 @@ export default function ClosetScreen() {
         seasons={data?.options.seasons ?? []}
         sizes={data?.options.sizes ?? []}
         onChange={setFilters}
+        count={data?.items.length}
         onClose={() => setFiltering(false)}
       />
 
@@ -227,7 +229,7 @@ export default function ClosetScreen() {
                 <Button title="Select all" variant="ghost" onPress={() => setSelected(new Set(items.map((g) => g.id)))} />
               ) : (
                 <View style={{ flexDirection: 'row', gap: spacing.sm }}>
-                  <Button title={columns === 2 ? 'Smaller' : 'Larger'} variant="ghost" onPress={toggleColumns} />
+                  <Button title={columns === 2 ? 'Smaller' : 'Larger'} accessibilityLabel={columns === 2 ? 'Show three columns' : 'Show two columns'} variant="ghost" onPress={toggleColumns} />
                   {filtersActive ? <Button title="Clear filters" variant="ghost" onPress={clearFilters} /> : null}
                 </View>
               )}
@@ -312,7 +314,7 @@ export default function ClosetScreen() {
                 ))}
                 <Chip label="To laundry" onPress={() => void bulk(() => garments.setLaundryMany(chosen, nowIso()))} />
               </View>
-              <View style={{ flexDirection: 'row', gap: spacing.sm }}>
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm }}>
                 <Button title="Available" variant="secondary" disabled={busy} onPress={() => void bulk(() => garments.setAvailableMany(chosen, true, nowIso()))} style={{ flex: 1 }} />
                 <Button title="Unavailable" variant="secondary" disabled={busy} onPress={() => void bulk(() => garments.setAvailableMany(chosen, false, nowIso()))} style={{ flex: 1 }} />
                 <Button title="Delete" variant="danger" disabled={busy} onPress={deleteChosen} style={{ flex: 1 }} />
@@ -322,6 +324,7 @@ export default function ClosetScreen() {
           </View>
         </View>
       ) : null}
+     </KeyboardAvoidingView>
     </SafeAreaView>
   );
 }

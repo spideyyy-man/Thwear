@@ -18,7 +18,7 @@ import { GarmentPicker } from '../../src/components/GarmentPicker';
 import { GarmentThumb } from '../../src/components/GarmentThumb';
 import { PackingForm, packingFormFrom, type PackingFormState } from '../../src/components/PackingForm';
 import { useUndo } from '../../src/components/Undo';
-import { LoadError, confirmDestructive, useAction, useLoad, useUnsavedGuard } from '../../src/components/screen-helpers';
+import { LoadError, cancelEdit, confirmDestructive, useAction, useLoad, useUnsavedGuard } from '../../src/components/screen-helpers';
 import { numeric, radius, spacing, useTheme } from '../../src/theme';
 import { packedLabel, packingDates, tripDays } from '../../src/features/packing/display';
 import { validatePackingList } from '../../src/features/packing/validation';
@@ -52,19 +52,23 @@ function PackingRow({
         accessibilityRole="checkbox"
         accessibilityState={{ checked: packed }}
         accessibilityLabel={`Mark ${name} as ${packed ? 'not packed' : 'packed'}`}
-        hitSlop={8}
-        style={{
-          width: 26,
-          height: 26,
-          borderRadius: radius.sm,
-          borderWidth: 1.5,
-          borderColor: packed ? t.accent : t.border,
-          backgroundColor: packed ? t.accent : 'transparent',
-          alignItems: 'center',
-          justifyContent: 'center',
-        }}
+        // A 48dp target around a 26dp box.
+        style={{ width: 48, height: 48, alignItems: 'center', justifyContent: 'center', marginHorizontal: -spacing.sm }}
       >
-        {packed ? <Ionicons name="checkmark" size={16} color={t.onAccent} /> : null}
+        <View
+          style={{
+            width: 26,
+            height: 26,
+            borderRadius: radius.sm,
+            borderWidth: 1.5,
+            borderColor: packed ? t.accent : t.controlBorder,
+            backgroundColor: packed ? t.accent : 'transparent',
+            alignItems: 'center',
+            justifyContent: 'center',
+          }}
+        >
+          {packed ? <Ionicons name="checkmark" size={16} color={t.onAccent} /> : null}
+        </View>
       </Pressable>
 
       <Pressable
@@ -84,7 +88,7 @@ function PackingRow({
         </View>
       </Pressable>
 
-      <Pressable onPress={onRemove} accessibilityRole="button" accessibilityLabel={`Take ${name} off the list`} hitSlop={10}>
+      <Pressable onPress={onRemove} accessibilityRole="button" accessibilityLabel={`Take ${name} off the list`} style={{ width: 48, height: 48, alignItems: 'center', justifyContent: 'center', marginRight: -spacing.md }}>
         <Ionicons name="close" size={18} color={t.muted} />
       </Pressable>
     </View>
@@ -228,10 +232,10 @@ export default function PackingListScreen() {
                 title="Cancel"
                 variant="secondary"
                 style={{ flex: 1 }}
-                onPress={() => {
+                onPress={() => cancelEdit(dirty, () => {
                   setForm(null);
                   setErrors([]);
-                }}
+                })}
               />
             </View>
           </>

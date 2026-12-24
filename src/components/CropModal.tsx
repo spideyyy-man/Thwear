@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Modal, Pressable, View } from 'react-native';
+import { Modal, Pressable, ScrollView, View } from 'react-native';
 import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -45,7 +45,7 @@ export function CropModal({
           <Button title="Cancel" variant="ghost" onPress={close} />
         </View>
         <View
-          style={{ flex: 1, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}
+          style={{ flex: 1, minHeight: 120, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}
           onLayout={(e) => setArea(e.nativeEvent.layout)}
         >
           <View style={{ width, height: width / ratio }}>
@@ -61,7 +61,7 @@ export function CropModal({
             <View style={[shade, { top: pct(trim.top), bottom: pct(trim.bottom), right: 0, width: pct(trim.right) }]} />
           </View>
         </View>
-        <View>
+        <ScrollView style={{ flexGrow: 0, flexShrink: 1 }}>
           {EDGES.map((edge) => (
             <View key={edge}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.md, paddingVertical: spacing.sm }}>
@@ -86,7 +86,7 @@ export function CropModal({
               <Rule />
             </View>
           ))}
-        </View>
+        </ScrollView>
         <Button
           title="Apply crop"
           disabled={!changed}
@@ -120,13 +120,12 @@ function TrimButton({
       accessibilityRole="button"
       accessibilityLabel={label}
       accessibilityState={{ disabled: !!disabled }}
-      hitSlop={6}
       style={{
-        width: 36,
-        height: 36,
+        width: 48,
+        height: 48,
         borderRadius: radius.sm,
         borderWidth: 1,
-        borderColor: t.border,
+        borderColor: t.controlBorder,
         alignItems: 'center',
         justifyContent: 'center',
         opacity: disabled ? 0.4 : 1,

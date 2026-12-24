@@ -3,13 +3,14 @@ import { Alert, View } from 'react-native';
 import { Image } from 'expo-image';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useDb } from '../../src/providers/DatabaseProvider';
-import { AppText, Button, EmptyState, LoadingView, Rule, Screen, TextField } from '../../src/components/ui';
+import { AppText, Button, Field, EmptyState, LoadingView, Rule, Screen, TextField } from '../../src/components/ui';
 import { ClassPicker } from '../../src/components/ClassPicker';
 import { ColorPicker } from '../../src/components/ColorPicker';
 import { Suggestions } from '../../src/components/Suggestions';
-import { LoadError, errorText, useLoad, useUnsavedGuard } from '../../src/components/screen-helpers';
+import { LoadError, confirmDestructive, errorText, useLoad, useUnsavedGuard } from '../../src/components/screen-helpers';
 import { numeric, radius, spacing, useTheme } from '../../src/theme';
 import { newId, nowIso } from '../../src/services/ids';
+import { ImageService } from '../../src/services/images';
 import { validateGarment } from '../../src/features/garments/validation';
 import type { IngestionListItem } from '../../src/features/ingestion/types';
 
@@ -38,6 +39,15 @@ export default function ImportQueueScreen() {
   const [material, setMaterial] = useState('');
 
   const options = useLoad(useCallback(() => garments.filterOptions(), [garments]));
+  // What the previous garment was, so a batch of similar clothes is not typed over and over.
+  const [last, setLast] = useState<{ classId: number | null; color: string; brand: string; material: string } | null>(null);
+  const sameAsLast = () => {
+    if (!last) return;
+    setClassId(last.classId);
+    setColor(last.color);
+    setBrand(last.brand);
+    setMaterial(last.material);
+  };
 
   const load = useCallback(() => {
     let active = true;
@@ -93,6 +103,22 @@ export default function ImportQueueScreen() {
 
   const savingRef = useRef(false);
 
+  function removePhoto() {
+    if (!current) return;
+    const { id } = current;
+    confirmDestructive('Remove this photo', 'It is deleted from your imported photos. This cannot be undone.', 'Remove', () => {
+      void (async () => {
+        try {
+          const { orphanImagePath } = await ingestion.deleteImport(id);
+          if (orphanImagePath) await ImageService.deleteFile(orphanImagePath);
+          setQueue((prev) => (prev ?? []).filter((r) => r.id !== id));
+        } catch (e) {
+          Alert.alert('Could not remove it', errorText(e));
+        }
+      })();
+    });
+  }
+
   async function save() {
     if (!current || saving || savingRef.current) return;
     const check = validateGarment({ hasPhoto: true, classId, color });
@@ -125,6 +151,7 @@ export default function ImportQueueScreen() {
         { brand: brand.trim(), material: material.trim() },
       );
       setSaved((n) => n + 1);
+      setLast({ classId, color, brand, material });
       setQueue((prev) => (prev ?? []).filter((r) => r.id !== current.id));
       options.reload();
     } catch (e) {
@@ -167,7 +194,10 @@ export default function ImportQueueScreen() {
   }
 
   return (
-    <Screen scroll>
+    <Screen
+      scroll
+      footer={<Button title={remaining > 1 ? 'Save and next' : 'Save garment'} onPress={() => void save()} loading={saving} />}
+    >
       <View style={{ gap: spacing.sm }}>
         <AppText variant="caption" color={t.muted} style={numeric}>
           Photo 1 of {remaining}
@@ -187,6 +217,7 @@ export default function ImportQueueScreen() {
       </View>
 
       <View style={{ gap: spacing.lg }}>
+        {last && !dirty ? <Button title="Same as last" variant="secondary" onPress={sameAsLast} /> : null}
         <Field label="Category">
           <ClassPicker value={classId} onChange={setClassId} />
         </Field>
@@ -208,11 +239,6 @@ export default function ImportQueueScreen() {
       </View>
 
       <View style={{ gap: spacing.sm, marginTop: spacing.xs }}>
-        <Button
-          title={remaining > 1 ? 'Save and next' : 'Save garment'}
-          onPress={() => void save()}
-          loading={saving}
-        />
         {remaining > 1 ? (
           <>
             <Button title="Skip for now" variant="secondary" onPress={skip} disabled={saving} />
@@ -221,17 +247,8 @@ export default function ImportQueueScreen() {
             </AppText>
           </>
         ) : null}
+        <Button title="Remove photo" variant="ghost" onPress={removePhoto} disabled={saving} />
       </View>
     </Screen>
-  );
-}
-
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
-  const t = useTheme();
-  return (
-    <View style={{ gap: spacing.sm }}>
-      <AppText variant="label" color={t.muted}>{label}</AppText>
-      {children}
-    </View>
   );
 }

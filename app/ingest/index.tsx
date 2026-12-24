@@ -1,5 +1,5 @@
 import React, { useCallback, useState } from 'react';
-import { Alert, Linking, Pressable, ScrollView, View } from 'react-native';
+import { Alert, Pressable, ScrollView, View } from 'react-native';
 import { Image } from 'expo-image';
 import * as ImagePicker from 'expo-image-picker';
 import { Ionicons } from '@expo/vector-icons';
@@ -57,13 +57,17 @@ export default function IngestScreen() {
 
   async function addFromGallery() {
     // The system photo picker needs no storage permission.
-    const res = await ImagePicker.launchImageLibraryAsync({
-      allowsMultipleSelection: true,
-      selectionLimit: 0,
-      quality: 0.8,
-      mediaTypes: ['images'],
-    });
-    appendAssets(res, 'gallery');
+    try {
+      const res = await ImagePicker.launchImageLibraryAsync({
+        allowsMultipleSelection: true,
+        selectionLimit: 0,
+        quality: 0.8,
+        mediaTypes: ['images'],
+      });
+      appendAssets(res, 'gallery');
+    } catch (e) {
+      Alert.alert('Could not open your photos', e instanceof Error ? e.message : String(e));
+    }
   }
 
   function appendAssets(res: ImagePicker.ImagePickerResult, source: IngestionSource) {
@@ -80,17 +84,6 @@ export default function IngestScreen() {
       return [...prev, ...next.filter((n) => !seen.has(n.uri))];
     });
     setSummary(null);
-  }
-
-  function denied(kind: string) {
-    Alert.alert(
-      'Permission needed',
-      `thwear needs ${kind} access to add photos. Enable it in Settings.`,
-      [
-        { text: 'Cancel', style: 'cancel' },
-        { text: 'Open settings', onPress: () => void Linking.openSettings() },
-      ],
-    );
   }
 
   function removeAt(uri: string) {
@@ -224,7 +217,7 @@ export default function IngestScreen() {
               )}
             </View>
             <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm }}>
-              {picked.map((p) => {
+              {picked.map((p, index) => {
                 const err = errors[p.uri];
                 return (
                   <View key={p.uri} style={{ width: '31%', gap: spacing.xs }}>
@@ -259,21 +252,12 @@ export default function IngestScreen() {
                         <Pressable
                           onPress={() => removeAt(p.uri)}
                           accessibilityRole="button"
-                          accessibilityLabel="Remove photo"
-                          hitSlop={14}
-                          style={{
-                            position: 'absolute',
-                            top: 4,
-                            right: 4,
-                            backgroundColor: t.scrim,
-                            borderRadius: radius.pill,
-                            width: 26,
-                            height: 26,
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                          }}
+                          accessibilityLabel={`Remove photo ${index + 1} of ${picked.length}`}
+                          style={{ position: 'absolute', top: 0, right: 0, width: 48, height: 48, alignItems: 'flex-end', padding: 4 }}
                         >
-                          <Ionicons name="close" size={16} color="#fff" />
+                          <View style={{ backgroundColor: t.scrim, borderRadius: radius.pill, width: 26, height: 26, alignItems: 'center', justifyContent: 'center' }}>
+                            <Ionicons name="close" size={16} color="#fff" />
+                          </View>
                         </Pressable>
                       ) : null}
                     </View>

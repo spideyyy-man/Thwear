@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Modal, Pressable, ScrollView, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { AppText, Rule, TextField, useReducedMotion } from './ui';
 import { radius, spacing, useTheme } from '../theme';
 import { GARMENT_CLASSES, MACRO_CATEGORIES, classById, prettyName } from '../taxonomy/taxonomy';
@@ -35,7 +36,7 @@ export function ClassPicker({ value, onChange }: { value: number | null; onChang
         style={{
           backgroundColor: t.bgElevated,
           borderWidth: 1,
-          borderColor: t.border,
+          borderColor: t.controlBorder,
           borderRadius: radius.md,
           paddingHorizontal: spacing.md,
           paddingVertical: 12,
@@ -52,7 +53,7 @@ export function ClassPicker({ value, onChange }: { value: number | null; onChang
       </Pressable>
 
       <Modal visible={open} animationType={reducedMotion ? 'none' : 'slide'} onRequestClose={() => setOpen(false)}>
-        <View style={{ flex: 1, backgroundColor: t.bg, padding: spacing.lg, gap: spacing.md }}>
+        <SafeAreaView style={{ flex: 1, backgroundColor: t.bg, padding: spacing.lg, gap: spacing.md }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.md }}>
             <AppText variant="title" header style={{ flex: 1 }}>Category</AppText>
             <Pressable
@@ -73,7 +74,7 @@ export function ClassPicker({ value, onChange }: { value: number | null; onChang
               if (classes.length === 0) return null;
               return (
                 <View key={m.id} style={{ marginBottom: spacing.lg }}>
-                  <AppText variant="eyebrow" color={t.muted}>{prettyName(m.name)}</AppText>
+                  <AppText variant="eyebrow" color={t.muted} header>{prettyName(m.name)}</AppText>
                   <Rule style={{ marginTop: spacing.sm }} />
                   {classes.map((c) => (
                     <View key={c.id}>
@@ -104,7 +105,7 @@ export function ClassPicker({ value, onChange }: { value: number | null; onChang
               );
             })}
           </ScrollView>
-        </View>
+        </SafeAreaView>
       </Modal>
     </>
   );

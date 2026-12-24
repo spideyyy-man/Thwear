@@ -4,14 +4,14 @@ import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useDb } from '../../src/providers/DatabaseProvider';
-import { AppText, Button, Chip, EmptyState, LoadingView, Rule, Screen, SectionHeader, TextField } from '../../src/components/ui';
+import { AppText, Button, Field, Chip, EmptyState, LoadingView, Rule, Screen, SectionHeader, TextField } from '../../src/components/ui';
 import { ClassPicker } from '../../src/components/ClassPicker';
 import { ColorPicker } from '../../src/components/ColorPicker';
 import { GarmentThumb } from '../../src/components/GarmentThumb';
 import { CropModal } from '../../src/components/CropModal';
 import { Suggestions } from '../../src/components/Suggestions';
 import { useUndo } from '../../src/components/Undo';
-import { LoadError, confirmDestructive, useAction, useLoad, useUnsavedGuard } from '../../src/components/screen-helpers';
+import { LoadError, cancelEdit, confirmDestructive, useAction, useLoad, useUnsavedGuard } from '../../src/components/screen-helpers';
 import { numeric, radius, spacing, useTheme } from '../../src/theme';
 import { newId, nowIso } from '../../src/services/ids';
 import { ImageService } from '../../src/services/images';
@@ -383,18 +383,8 @@ export default function GarmentDetailScreen() {
 
       <View style={{ gap: spacing.sm, marginTop: spacing.sm }}>
         <Button title="Save changes" onPress={save} loading={busy} />
-        <Button title="Cancel" variant="ghost" onPress={() => setForm(null)} />
+        <Button title="Cancel" variant="ghost" onPress={() => cancelEdit(dirty, () => setForm(null))} />
       </View>
     </Screen>
-  );
-}
-
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
-  const t = useTheme();
-  return (
-    <View style={{ gap: spacing.sm }}>
-      <AppText variant="label" color={t.muted}>{label}</AppText>
-      {children}
-    </View>
   );
 }

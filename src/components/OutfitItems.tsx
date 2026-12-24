@@ -35,8 +35,7 @@ export function OutfitItems({
       accessibilityRole="button"
       accessibilityLabel={label}
       accessibilityState={{ disabled: off }}
-      hitSlop={4}
-      style={{ width: 36, height: 44, alignItems: 'center', justifyContent: 'center', opacity: off ? 0.22 : 1 }}
+      style={{ width: 48, height: 48, alignItems: 'center', justifyContent: 'center', opacity: off ? 0.22 : 1 }}
     >
       <Ionicons name={icon} size={18} color={t.muted} />
     </Pressable>
@@ -49,7 +48,12 @@ export function OutfitItems({
           {i > 0 ? <Rule /> : null}
           <View style={{ flexDirection: 'row', gap: spacing.sm, alignItems: 'center', paddingVertical: spacing.sm, paddingLeft: spacing.sm, paddingRight: spacing.xs }}>
             <GarmentThumb uri={g.image_path} style={{ width: 50 }} iconSize={18} />
-            <Pressable style={{ flex: 1, gap: 1 }} onPress={onOpen ? () => onOpen(g.id) : undefined}>
+            <Pressable
+              accessibilityRole={onOpen ? 'button' : undefined}
+              disabled={!onOpen}
+              style={{ flex: 1, gap: 1, minHeight: 48, justifyContent: 'center' }}
+              onPress={onOpen ? () => onOpen(g.id) : undefined}
+            >
               <AppText variant="body" numberOfLines={1}>{garmentLabel(g)}</AppText>
               <AppText variant="caption" color={t.muted} numberOfLines={1}>
                 {g.class_id ? prettyName(classById(g.class_id)?.name ?? 'unknown') : 'Uncategorised'}

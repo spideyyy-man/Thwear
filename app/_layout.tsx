@@ -6,7 +6,9 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { DatabaseProvider } from '../src/providers/DatabaseProvider';
 import { UndoProvider } from '../src/components/Undo';
 import { AppText, Button, useReducedMotion } from '../src/components/ui';
-import { spacing, useTheme } from '../src/theme';
+import { serif, spacing, useTheme } from '../src/theme';
+import { useFonts } from 'expo-font';
+import { Fraunces_400Regular } from '@expo-google-fonts/fraunces/400Regular';
 
 /** Shown instead of a blank or red screen when a screen crashes. */
 export function ErrorBoundary({ error, retry }: ErrorBoundaryProps) {
@@ -30,7 +32,7 @@ function ThemedStack() {
       screenOptions={{
         headerStyle: { backgroundColor: t.bg },
         headerShadowVisible: false,
-        headerTitleStyle: { color: t.text, fontFamily: 'serif' },
+        headerTitleStyle: { color: t.text, fontFamily: serif },
         headerTintColor: t.accent,
         contentStyle: { backgroundColor: t.bg },
         animation: move('slide_from_right'),
@@ -61,6 +63,8 @@ function ThemedStack() {
 }
 
 export default function RootLayout() {
+  // A failed font load only costs the typeface, so the app never waits on it.
+  useFonts({ Fraunces_400Regular });
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
       <SafeAreaProvider>

@@ -9,7 +9,7 @@ import { GarmentThumb } from '../../src/components/GarmentThumb';
 import { OutfitComposition } from '../../src/components/OutfitComposition';
 import { OutfitItems } from '../../src/components/OutfitItems';
 import { launderWorn } from '../../src/features/garments/laundry';
-import { LoadError, confirmDestructive, errorText, useAction, useLoad, useUnsavedGuard } from '../../src/components/screen-helpers';
+import { cancelEdit, LoadError, confirmDestructive, errorText, useAction, useLoad, useUnsavedGuard } from '../../src/components/screen-helpers';
 import { numeric, radius, spacing, useTheme } from '../../src/theme';
 import { newId, nowIso } from '../../src/services/ids';
 import { ImageService } from '../../src/services/images';
@@ -207,7 +207,15 @@ export default function OutfitDetailScreen() {
           </View>
           <View style={{ flexDirection: 'row', gap: spacing.sm }}>
             <Button title="Save" onPress={saveDetails} loading={busy} style={{ flex: 1 }} />
-            <Button title="Cancel" variant="secondary" onPress={() => setForm(null)} style={{ flex: 1 }} />
+            <Button
+              title="Cancel"
+              variant="secondary"
+              style={{ flex: 1 }}
+              onPress={() => cancelEdit(
+                !!stored && !!form && (form.name !== stored.name || form.notes !== (stored.notes ?? '') || form.occasion !== (stored.occasion ?? '')),
+                () => setForm(null),
+              )}
+            />
           </View>
         </Card>
       ) : (
@@ -285,7 +293,7 @@ export default function OutfitDetailScreen() {
       <View style={{ gap: spacing.sm }}>
         <SectionHeader
           title={`${outfit.garments.length} garment${outfit.garments.length === 1 ? '' : 's'}`}
-          action={<Button title="+ Add" variant="secondary" onPress={() => setPicking(true)} />}
+          action={<Button title="+ Add" accessibilityLabel="Add garments to this outfit" variant="secondary" onPress={() => setPicking(true)} />}
         />
         <Rule />
       </View>

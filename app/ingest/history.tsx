@@ -1,36 +1,28 @@
-import React, { useCallback, useState } from 'react';
+import React, { useCallback } from 'react';
 import { FlatList, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { useFocusEffect, useRouter } from 'expo-router';
+import { useRouter } from 'expo-router';
 import { useDb } from '../../src/providers/DatabaseProvider';
-import { AppText, Badge, Card, EmptyState, Rule, Screen } from '../../src/components/ui';
+import { AppText, Badge, Card, EmptyState, LoadingView, Rule, Screen } from '../../src/components/ui';
 import { GarmentThumb } from '../../src/components/GarmentThumb';
 import { numeric, radius, spacing, useTheme } from '../../src/theme';
 import { PressableScale } from '../../src/components/motion';
-import type { IngestionListItem } from '../../src/features/ingestion/types';
+import { LoadError, useLoad } from '../../src/components/screen-helpers';
 
 export default function HistoryScreen() {
   const t = useTheme();
   const router = useRouter();
   const { ingestion } = useDb();
-  const [items, setItems] = useState<IngestionListItem[]>([]);
-  // Headline uses the same authoritative IngestionRepository.count() as Home and Profile, so the
-  // imported-photo count is identical everywhere.
-  const [total, setTotal] = useState(0);
-
-  const load = useCallback(() => {
-    let active = true;
-    void Promise.all([ingestion.list(-1), ingestion.count()]).then(([rows, n]) => {
-      if (!active) return;
-      setItems(rows);
-      setTotal(n);
-    });
-    return () => {
-      active = false;
-    };
+  const fetcher = useCallback(async () => {
+    // Headline uses the same count() as Home and Profile, so the figure is identical everywhere.
+    const [items, total] = await Promise.all([ingestion.list(-1), ingestion.count()]);
+    return { items, total };
   }, [ingestion]);
+  const { data, error, reload } = useLoad(fetcher);
 
-  useFocusEffect(load);
+  if (error) return <Screen><LoadError message={error} onRetry={reload} /></Screen>;
+  if (!data) return <LoadingView />;
+  const { items, total } = data;
 
   if (items.length === 0) {
     return (
@@ -65,6 +57,7 @@ export default function HistoryScreen() {
         }
         renderItem={({ item: r }) => (
           <PressableScale
+            accessibilityRole="button"
             onPress={() => router.push({ pathname: '/ingest/photo/[id]', params: { id: r.id } })}
           >
             <Card style={{ flexDirection: 'row', gap: spacing.md, alignItems: 'center', paddingVertical: spacing.md }}>

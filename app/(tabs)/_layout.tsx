@@ -29,9 +29,11 @@ export default function TabsLayout() {
     <View style={{ alignItems: 'center', gap: 3 }}>
       <Text
         numberOfLines={1}
+        // The bar has a fixed height: let the label grow a little, not until it is clipped.
+        maxFontSizeMultiplier={1.3}
         style={[
           typ.caption,
-          { color, fontSize: 10, lineHeight: 13, letterSpacing: 0.7, fontWeight: focused ? '700' : '600' },
+          { color, fontSize: 11, lineHeight: 14, letterSpacing: 0.7, fontWeight: focused ? '700' : '600' },
         ]}
       >
         {children.toUpperCase()}

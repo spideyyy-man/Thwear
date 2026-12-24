@@ -1,5 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Pressable, Text, View } from 'react-native';
+import { AccessibilityInfo, Alert, Pressable, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { radius, spacing, type, useTheme } from '../theme';
 import { dataChanged, errorText } from './screen-helpers';
@@ -41,6 +41,13 @@ export function UndoProvider({ children }: { children: React.ReactNode }) {
       pending.current = next;
       setShown(next);
       timer.current = setTimeout(flush, UNDO_MS);
+      // A newly mounted live region is not always read out, and TalkBack users need longer to reach it.
+      AccessibilityInfo.announceForAccessibility?.(`${next.message}. Undo available.`);
+      AccessibilityInfo.getRecommendedTimeoutMillis?.(UNDO_MS)?.then((ms) => {
+        if (pending.current !== next || ms <= UNDO_MS) return;
+        if (timer.current) clearTimeout(timer.current);
+        timer.current = setTimeout(flush, ms);
+      });
     },
     [flush],
   );

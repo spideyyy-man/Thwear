@@ -55,7 +55,10 @@ export function ClosetFilters({
   sizes,
   onChange,
   onClose,
+  count,
 }: {
+  /** How many garments the current choices show. */
+  count?: number;
   visible: boolean;
   value: Filters;
   colors: string[];
@@ -71,7 +74,7 @@ export function ClosetFilters({
   const set = (patch: Partial<Filters>) => onChange({ ...value, ...patch });
   const group = (title: string, chips: React.ReactNode) => (
     <View style={{ gap: spacing.md }}>
-      <AppText variant="eyebrow" color={t.muted}>{title}</AppText>
+      <AppText variant="eyebrow" color={t.muted} header>{title}</AppText>
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm }}>{chips}</View>
     </View>
   );
@@ -123,7 +126,7 @@ export function ClosetFilters({
         <View style={{ backgroundColor: t.bg }}>
           <Rule />
           <View style={{ padding: spacing.lg }}>
-            <Button title="Show garments" onPress={onClose} />
+            <Button title={count == null ? 'Show garments' : `Show ${count} garment${count === 1 ? '' : 's'}`} onPress={onClose} />
           </View>
         </View>
       </SafeAreaView>

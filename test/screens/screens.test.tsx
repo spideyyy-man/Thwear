@@ -161,7 +161,7 @@ test('closet: search narrows the grid and filters open in one panel', async () =
   await fireEvent.changeText(screen.getByLabelText('Search name, colour, brand or type'), 'oxford');
   expect(await screen.findByText('1 garment')).toBeTruthy();
   await fireEvent.press(screen.getByText('Filter'));
-  expect(await screen.findByText('Show garments')).toBeTruthy();
+  expect(await screen.findByText(/^Show \d+ garments?$/)).toBeTruthy();
 });
 
 test('closet: never-worn and long-unworn filters narrow the grid', async () => {
@@ -174,14 +174,14 @@ test('closet: never-worn and long-unworn filters narrow the grid', async () => {
 
   await fireEvent.press(screen.getByText('Filter'));
   await fireEvent.press(await screen.findByText('Never worn'));
-  await fireEvent.press(screen.getByText('Show garments'));
+  await fireEvent.press(screen.getByText(/^Show \d+ garments?$/));
   expect(await screen.findByText('1 garment')).toBeTruthy();
   expect(screen.queryByText('Oxford shirt')).toBeNull();
 
   await fireEvent.press(screen.getByText('Filter (1)'));
   await fireEvent.press(await screen.findByText('Never worn')); // turn off
   await fireEvent.press(screen.getByText('Not worn in 6 months'));
-  await fireEvent.press(screen.getByText('Show garments'));
+  await fireEvent.press(screen.getByText(/^Show \d+ garments?$/));
   expect(await screen.findByText('2 garments')).toBeTruthy();
 });
 

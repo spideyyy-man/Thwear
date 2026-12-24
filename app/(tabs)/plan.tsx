@@ -123,12 +123,12 @@ export default function PlanScreen() {
 
       <View style={{ gap: spacing.md }}>
         <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-          <Button title="‹ Week" variant="ghost" onPress={() => select(addDays(day, -7))} />
+          <Button title="‹ Week" accessibilityLabel="Previous week" variant="ghost" onPress={() => select(addDays(day, -7))} />
           <AppText variant="label" color={t.muted} style={numeric}>{formatDay(from)} – {formatDay(to)}</AppText>
-          <Button title="Week ›" variant="ghost" onPress={() => select(addDays(day, 7))} />
+          <Button title="Week ›" accessibilityLabel="Next week" variant="ghost" onPress={() => select(addDays(day, 7))} />
         </View>
 
-        <View style={{ flexDirection: 'row', gap: spacing.xs }}>
+        <View style={{ flexDirection: 'row', gap: spacing.xxs }}>
         {week.map((d) => {
           const p = data.plans.find((x) => x.date === d);
           const w = data.wears.find((x) => x.date === d);
@@ -196,7 +196,7 @@ export default function PlanScreen() {
                 {note != null && note !== (wear.note ?? '') ? (
                   <Button title="Save note" disabled={busy} onPress={() => void change(() => planner.setNote(day, note))} />
                 ) : null}
-                <View style={{ flexDirection: 'row', gap: spacing.sm }}>
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm }}>
                   <Button title="Wore something else" variant="secondary" disabled={busy} onPress={recordWorn} style={{ flex: 1 }} />
                   <Button
                     title="Not worn"

@@ -60,7 +60,7 @@ export function Screen({
             keyboardShouldPersistTaps="handled"
             keyboardDismissMode="on-drag"
             showsVerticalScrollIndicator={false}
-            contentContainerStyle={{ padding: padded ? spacing.lg : 0, gap: spacing.lg, paddingBottom: spacing.xxl }}
+            contentContainerStyle={{ padding: padded ? spacing.lg : 0, gap: spacing.lg, paddingBottom: spacing.xxl + (footer ? 0 : bottom) }}
           >
             {children}
           </ScrollView>
@@ -87,7 +87,10 @@ export function AppText({
   style,
   numberOfLines,
   header = false,
+  fit = false,
 }: {
+  /** Shrink rather than truncate: for numbers that must be read whole. */
+  fit?: boolean;
   children: React.ReactNode;
   variant?: keyof typeof typ;
   color?: string;
@@ -100,6 +103,7 @@ export function AppText({
   return (
     <Text
       numberOfLines={numberOfLines}
+      adjustsFontSizeToFit={fit}
       accessibilityRole={header ? 'header' : undefined}
       style={[typ[variant], { color: color ?? t.text }, style]}
     >
@@ -169,7 +173,7 @@ export function Button({
   const bg =
     variant === 'primary' ? t.accent : variant === 'danger' ? t.danger : variant === 'secondary' ? t.bgElevated : 'transparent';
   const fg = variant === 'primary' || variant === 'danger' ? t.onAccent : t.text;
-  const border = variant === 'secondary' || variant === 'ghost' ? t.border : 'transparent';
+  const border = variant === 'secondary' ? t.controlBorder : 'transparent';
   return (
     <PressableScale
       onPress={disabled || loading ? undefined : onPress}
@@ -182,7 +186,7 @@ export function Button({
           paddingVertical: 14,
           paddingHorizontal: spacing.lg,
           borderRadius: radius.md,
-          borderWidth: variant === 'secondary' || variant === 'ghost' ? 1 : 0,
+          borderWidth: variant === 'secondary' ? 1 : 0,
           borderColor: border,
           alignItems: 'center',
           justifyContent: 'center',
@@ -287,14 +291,14 @@ export function Chip({
       onPress={onPress}
       accessibilityRole="button"
       accessibilityState={{ selected }}
-      hitSlop={7}
+      hitSlop={2}
       style={{
-        minHeight: 36,
+        minHeight: 44,
         paddingVertical: 6,
         paddingHorizontal: spacing.lg,
         borderRadius: radius.pill,
         borderWidth: 1,
-        borderColor: selected ? t.accent : t.border,
+        borderColor: selected ? t.accent : t.controlBorder,
         backgroundColor: selected ? t.accentSoft : t.bgElevated,
         alignItems: 'center',
         justifyContent: 'center',
@@ -309,7 +313,7 @@ export function StatTile({ value, label }: { value: string | number; label: stri
   const t = useTheme();
   return (
     <Card style={{ flex: 1, paddingVertical: spacing.md, paddingHorizontal: spacing.lg, gap: spacing.xxs }}>
-      <AppText variant="display" style={[numeric, { fontSize: 30, lineHeight: 36 }]} numberOfLines={1}>
+      <AppText variant="display" style={[numeric, { fontSize: 30, lineHeight: 36 }]} numberOfLines={1} fit>
         {value}
       </AppText>
       <AppText variant="caption" color={t.muted} numberOfLines={2}>
@@ -361,6 +365,20 @@ export function EmptyState({
   );
 }
 
+/** Names the inputs inside a `Field`, so a screen reader says "Brand" rather than the example text. */
+const FieldName = React.createContext<string | undefined>(undefined);
+
+/** A visible label over one control. */
+export function Field({ label, children }: { label: string; children: React.ReactNode }) {
+  const t = useTheme();
+  return (
+    <View style={{ gap: spacing.sm }}>
+      <AppText variant="label" color={t.muted}>{label}</AppText>
+      <FieldName.Provider value={label}>{children}</FieldName.Provider>
+    </View>
+  );
+}
+
 export function TextField({
   value,
   onChangeText,
@@ -373,7 +391,10 @@ export function TextField({
   autoCapitalize,
   maxLength,
   date = false,
+  clearable = false,
 }: {
+  /** Adds a button that empties the field: for searches. */
+  clearable?: boolean;
   /** Number pad that inserts the dashes of YYYY-MM-DD. */
   date?: boolean;
   secure?: boolean;
@@ -390,14 +411,15 @@ export function TextField({
 }) {
   const t = useTheme();
   const [focused, setFocused] = React.useState(false);
-  return (
+  const fieldName = React.useContext(FieldName);
+  const input = (
     <TextInput
       value={value}
       secureTextEntry={secure}
       keyboardType={date ? 'number-pad' : keyboardType}
       autoCapitalize={secure ? 'none' : autoCapitalize}
       maxLength={maxLength}
-      accessibilityLabel={label ?? placeholder}
+      accessibilityLabel={label ?? fieldName ?? placeholder}
       onChangeText={date ? (v) => onChangeText(formatDateInput(v)) : onChangeText}
       onFocus={() => setFocused(true)}
       onBlur={() => setFocused(false)}
@@ -408,10 +430,11 @@ export function TextField({
       style={{
         backgroundColor: focused ? t.card : t.bgElevated,
         borderWidth: focused ? 1.5 : 1,
-        borderColor: focused ? t.accent : t.border,
+        borderColor: focused ? t.accent : t.controlBorder,
         borderRadius: radius.md,
         color: t.text,
         paddingHorizontal: spacing.md,
+        paddingRight: clearable ? 48 : spacing.md,
         paddingVertical: 12,
         fontSize: 16,
         lineHeight: 22,
@@ -419,6 +442,21 @@ export function TextField({
         textAlignVertical: multiline ? 'top' : 'center',
       }}
     />
+  );
+  // The wrapper stays even while empty: adding it on the first keystroke would remount the input.
+  if (!clearable) return input;
+  return (
+    <View>
+      {input}
+      {value ? <Pressable
+        onPress={() => onChangeText('')}
+        accessibilityRole="button"
+        accessibilityLabel="Clear search"
+        style={{ position: 'absolute', right: 0, top: 0, bottom: 0, width: 48, alignItems: 'center', justifyContent: 'center' }}
+      >
+        <Ionicons name="close-circle" size={18} color={t.muted} />
+      </Pressable> : null}
+    </View>
   );
 }
 

@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Alert, BackHandler, Linking, Pressable, View } from 'react-native';
 import { Image } from 'expo-image';
 import { CameraView, useCameraPermissions, type CameraType } from 'expo-camera';
+import { StatusBar } from 'expo-status-bar';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -134,6 +135,7 @@ export default function CameraScreen() {
   // --- Live camera -------------------------------------------------------
   return (
     <View style={{ flex: 1, backgroundColor: '#000' }}>
+      <StatusBar style="light" />
       <CameraView ref={cameraRef} style={{ flex: 1 }} facing={facing} />
 
       {/* Top bar */}
@@ -180,7 +182,7 @@ export default function CameraScreen() {
             <View style={{ width: 96, alignItems: 'flex-end' }}>
               <Button
                 title={session.length > 0 ? `Done (${session.length})` : 'Done'}
-                variant={session.length > 0 ? 'primary' : 'ghost'}
+                variant={session.length > 0 ? 'primary' : 'secondary'}
                 onPress={done}
               />
             </View>
@@ -195,8 +197,8 @@ export default function CameraScreen() {
 const pill = (scrim: string) => ({
   backgroundColor: scrim,
   borderRadius: 999,
-  width: 40,
-  height: 40,
+  width: 48,
+  height: 48,
   alignItems: 'center' as const,
   justifyContent: 'center' as const,
 });

@@ -4,7 +4,7 @@ import { Image } from 'expo-image';
 import * as ImagePicker from 'expo-image-picker';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useDb } from '../../src/providers/DatabaseProvider';
-import { AppText, Button, Card, Rule, Screen, SectionHeader, TextField } from '../../src/components/ui';
+import { AppText, Button, Field, Card, Rule, Screen, SectionHeader, TextField } from '../../src/components/ui';
 import { ClassPicker } from '../../src/components/ClassPicker';
 import { ColorPicker } from '../../src/components/ColorPicker';
 import { numeric, radius, spacing, useTheme } from '../../src/theme';
@@ -357,15 +357,5 @@ export default function NewGarmentScreen() {
 
       {section('Notes', <TextField value={notes} onChangeText={setNotes} multiline placeholder="Optional" />)}
     </Screen>
-  );
-}
-
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
-  const t = useTheme();
-  return (
-    <View style={{ gap: spacing.sm }}>
-      <AppText variant="label" color={t.muted}>{label}</AppText>
-      {children}
-    </View>
   );
 }

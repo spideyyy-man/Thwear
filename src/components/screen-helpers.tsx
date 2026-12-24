@@ -83,6 +83,12 @@ export function confirmDestructive(title: string, message: string, label: string
   ]);
 }
 
+/** For a Cancel button: drop an edit at once if nothing changed, otherwise ask first. */
+export function cancelEdit(dirty: boolean, discard: () => void) {
+  if (dirty) confirmDestructive('Discard changes?', 'Your edits have not been saved.', 'Discard', discard);
+  else discard();
+}
+
 /** Asks before leaving with unsaved edits. Call `allowLeave()` just before navigating after a save. */
 export function useUnsavedGuard(dirty: boolean) {
   const navigation = useNavigation();

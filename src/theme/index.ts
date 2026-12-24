@@ -1,4 +1,4 @@
-import { Appearance, Platform, useColorScheme, type TextStyle } from 'react-native';
+import { Appearance, useColorScheme, type TextStyle } from 'react-native';
 
 export const APPEARANCES = ['system', 'light', 'dark'] as const;
 export type AppearanceChoice = (typeof APPEARANCES)[number];
@@ -22,6 +22,8 @@ export interface Theme {
   card: string;
   /** Structural hairline around a surface. */
   border: string;
+  /** Edge of something you can press or type into: 3:1 against every surface (WCAG 1.4.11). */
+  controlBorder: string;
   /** Fainter hairline that divides content inside a surface. */
   rule: string;
   text: string;
@@ -49,10 +51,11 @@ const darkTheme: Theme = {
   bgElevated: '#1B1815',
   card: '#1D1916',
   border: '#3A332B',
+  controlBorder: '#756D62',
   rule: '#2A241F',
   text: '#F5F0E8',
   muted: '#B0A79A',
-  faint: '#7C7468',
+  faint: '#948C80',
   accent: '#E7CDAC',
   accentPressed: '#D3B892',
   accentSoft: '#2A211B',
@@ -69,10 +72,11 @@ const lightTheme: Theme = {
   bgElevated: '#FFFDF9',
   card: '#FFFDF9',
   border: '#E1D9CD',
+  controlBorder: '#8C8479',
   rule: '#EBE4DA',
   text: '#1A1714',
   muted: '#605850',
-  faint: '#8C8479',
+  faint: '#716A61',
   accent: '#7A3B2E',
   accentPressed: '#5F2D23',
   accentSoft: '#F1E3DE',
@@ -106,7 +110,8 @@ export const radius = {
   pill: 999,
 } as const;
 
-const serif = Platform.select({ ios: 'Georgia', default: 'serif' });
+/** Loaded in app/_layout.tsx. Android falls back to its own serif for the moment before it arrives. */
+export const serif = 'Fraunces_400Regular';
 
 /**
  * One scale, with real line heights. Serif carries display, title and heading; the sans stack
@@ -118,8 +123,8 @@ export const type = {
   heading: { fontFamily: serif, fontSize: 19, lineHeight: 25, fontWeight: '400' as const, letterSpacing: -0.1 },
   /** Lead paragraph under a page title. */
   lede: { fontSize: 16, lineHeight: 24, fontWeight: '400' as const },
-  body: { fontSize: 15, lineHeight: 22, fontWeight: '400' as const },
-  label: { fontSize: 13, lineHeight: 18, fontWeight: '600' as const },
+  body: { fontSize: 16, lineHeight: 24, fontWeight: '400' as const },
+  label: { fontSize: 14, lineHeight: 20, fontWeight: '600' as const },
   caption: { fontSize: 12, lineHeight: 17, fontWeight: '500' as const },
   eyebrow: { fontSize: 11, lineHeight: 15, fontWeight: '700' as const, letterSpacing: 1.3, textTransform: 'uppercase' as const },
 } satisfies Record<string, TextStyle>;
