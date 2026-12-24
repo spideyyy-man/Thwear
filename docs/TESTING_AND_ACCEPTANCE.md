@@ -98,7 +98,7 @@ The browser cannot run photo files, camera, pickers or system dialogs.
 - [ ] Put a garment in laundry: its screen shows "Since … · 0 days"; leave it overnight and the count reads 1; mark it available and the row disappears
 - [ ] Change a planned day's wear and confirm the conflict prompt appears
 - [ ] No screen mentions detection or a model
-- [ ] 3D try-on draws in the installed release build (not only in a browser); drag rotates; each body can be chosen
+- [ ] 3D try-on draws in the installed release build (packaged in the 1.2.0 APK, never run); drag rotates; each body can be chosen
 - [ ] 3D try-on shows a real garment photo, with a plain background cut away
 - [ ] TalkBack reads the new field names, checkbox states and the Undo announcement
 - [ ] Icon on the home screen and splash screen, light and dark
