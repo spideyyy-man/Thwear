@@ -11,7 +11,7 @@ export const dataChanged = () => listeners.forEach((l) => l());
 export const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 /** Re-runs `fetcher` on focus and when it changes. `fetcher` must be wrapped in useCallback. */
-export function useLoad<T>(fetcher: () => Promise<T>) {
+export function useLoad<T>(fetcher: () => Promise<T>, { onResume = true } = {}) {
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState<string | null>(null);
   // Only the newest request may write state, so a slow older query cannot overwrite a newer one.
@@ -36,13 +36,13 @@ export function useLoad<T>(fetcher: () => Promise<T>) {
       reload();
       listeners.add(reload);
       // Coming back to the app may mean a new day, or changes made elsewhere.
-      const resumed = AppState?.addEventListener('change', (s) => s === 'active' && reload());
+      const resumed = onResume ? AppState?.addEventListener('change', (s) => s === 'active' && reload()) : undefined;
       return () => {
         resumed?.remove();
         listeners.delete(reload);
         latest.current++;
       };
-    }, [reload]),
+    }, [reload, onResume]),
   );
 
   return { data, error, reload };

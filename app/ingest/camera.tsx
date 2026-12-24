@@ -153,6 +153,12 @@ export default function CameraScreen() {
       {/* Bottom controls */}
       <SafeAreaView style={{ position: 'absolute', bottom: 0, left: 0, right: 0 }} edges={['bottom']}>
         <View style={{ padding: spacing.lg, gap: spacing.md }}>
+          {session.length === 0 ? (
+            // On its own dark pill so it can be read over a light floor or wall.
+            <View style={{ alignSelf: 'center', backgroundColor: 'rgba(0,0,0,0.6)', borderRadius: radius.md, paddingHorizontal: spacing.md, paddingVertical: spacing.sm }}>
+              <AppText variant="caption" color="#fff">Lay it flat or hang it against a plain background</AppText>
+            </View>
+          ) : null}
           {session.length > 0 ? (
             <View style={{ flexDirection: 'row', gap: spacing.sm, alignItems: 'center' }}>
               {session.slice(-5).map((p) => (

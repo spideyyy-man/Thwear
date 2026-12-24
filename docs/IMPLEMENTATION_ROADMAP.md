@@ -142,7 +142,7 @@ multi-statement upgrade is safe to re-run. Shipped migrations are never edited.
 
 - Device pass: the whole checklist in `TESTING_AND_ACCEPTANCE.md`, backup/restore first.
 - Build setup for an installable APK/AAB: no `eas.json` yet; no signed build has been made.
-- Later (not started): 3D garment preview. A true home-screen widget and sharing an outfit as an image
+- 3D try-on (done, browser-checked only): built-in bodies, garment photos wrapped on simple shapes; no model. A true home-screen widget and sharing an outfit as an image
   are **blocked**: both need a native module and an installable build, which this workspace cannot
   produce (see `RELEASE_READINESS.md`). The trip reminder (a Home row) and text sharing are shipped.
 - Bulk brand/material are free text, so spellings can still split filters.

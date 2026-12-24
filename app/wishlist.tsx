@@ -2,7 +2,7 @@ import React, { useCallback, useState } from 'react';
 import { Alert, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useDb } from '../src/providers/DatabaseProvider';
-import { AppText, Button, Card, LoadingView, Screen, SectionHeader, TextField } from '../src/components/ui';
+import { AppText, Button, Card, Field, LoadingView, Screen, SectionHeader, TextField } from '../src/components/ui';
 import { ClassPicker } from '../src/components/ClassPicker';
 import { ColorPicker } from '../src/components/ColorPicker';
 import { LoadError, confirmDestructive, useAction, useLoad } from '../src/components/screen-helpers';
@@ -92,18 +92,18 @@ export default function WishlistScreen() {
 
       <Card style={{ gap: spacing.md }}>
         <SectionHeader title="Add a wish" />
-        <TextField label="Name" value={form.name} onChangeText={(name) => set({ name })} placeholder="e.g. Linen shirt" />
+        <Field label="Name"><TextField value={form.name} onChangeText={(name) => set({ name })} placeholder="e.g. Linen shirt" /></Field>
         <ClassPicker value={classId} onChange={setClassId} />
         <ColorPicker value={form.color} onChange={(color) => set({ color })} />
         <View style={{ flexDirection: 'row', gap: spacing.sm }}>
           <View style={{ flex: 2 }}>
-            <TextField label="Expected price" value={form.price} onChangeText={(price) => set({ price })} placeholder="Price" keyboardType="decimal-pad" />
+            <Field label="Expected price"><TextField value={form.price} onChangeText={(price) => set({ price })} placeholder="Price" keyboardType="decimal-pad" /></Field>
           </View>
           <View style={{ flex: 1 }}>
-            <TextField label="Currency" value={form.currency} onChangeText={(currency) => set({ currency })} placeholder={data.currency ?? 'USD'} autoCapitalize="characters" maxLength={3} />
+            <Field label="Currency"><TextField value={form.currency} onChangeText={(currency) => set({ currency })} placeholder={data.currency ?? 'USD'} autoCapitalize="characters" maxLength={3} /></Field>
           </View>
         </View>
-        <TextField label="Note" value={form.note} onChangeText={(note) => set({ note })} placeholder="Shop, link, why" />
+        <Field label="Note"><TextField value={form.note} onChangeText={(note) => set({ note })} placeholder="Shop, link, why" /></Field>
         <Button title="Add to wishlist" onPress={add} loading={busy} />
       </Card>
     </Screen>

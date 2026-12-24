@@ -22,6 +22,11 @@ export function tripDays(start: string | null, end: string | null): number | nul
   return Math.round((b - a) / 86_400_000) + 1;
 }
 
+/** The list as plain text, for sending to whoever is travelling too. */
+export function packingShareText(name: string, dates: string | null, items: { label: string; packed: boolean }[]): string {
+  return [dates ? `${name} (${dates})` : name, ...items.map((i) => `${i.packed ? '[x]' : '[ ]'} ${i.label}`)].join('\n');
+}
+
 /** "5 of 9 packed", or the finished sentence. */
 export function packedLabel(packed: number, total: number): string {
   if (total === 0) return 'Nothing added yet';

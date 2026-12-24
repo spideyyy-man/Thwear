@@ -28,39 +28,25 @@ npm run typecheck                                                     # -> clean
 ```
 
 ## Architecture
-Feature-based, layered, with a single swappable AI seam:
+Layered and feature-based. Where things live and how to change them is in [CONTRIBUTING.md](CONTRIBUTING.md).
 
-- **UI** (`app/` routes + `src/components`) — presentation only. The two unbounded browse lists (Closet grid, ingestion History) are virtualized with `FlatList` so only on-screen rows are mounted, keeping them smooth as the wardrobe grows.
-- **Providers** (`src/providers/DatabaseProvider`) — opens the DB, wires repositories/services via React context (`useDb()`).
-- **Features** (`src/features/*`) — repositories (SQL) + pure logic (`outfits/validation`, `ingestion/service`).
-- **DB port** (`src/db/port.ts`) — the one seam that keeps the data layer testable: `ExpoSQLiteAdapter` on device, a `node:sqlite` adapter in tests. Same SQL runs in both.
-- **Detection** (`src/detection`) — `DetectionProvider` interface + `PlaceholderDetectionProvider`. Swap in a real model via `setDetectionProvider()` with **zero UI/ingestion changes**.
-- **Services** (`src/services`) — `images` (local file storage), `hash` (SHA-256 dedupe), `ids`.
-- **Taxonomy** (`src/taxonomy`) — the canonical 66-class taxonomy, **derived from** `research/phase3-taxonomy-spec/canonical_categories.json` (source of truth), seeded idempotently.
-
-## Folder structure
 ```
-apps/mobile/
-  app/                       # expo-router routes
-    _layout.tsx              # root stack + providers
-    (tabs)/                  # Home, Closet, Create, Plan, Profile
-    ingest/{index,history}   # bulk ingestion flow + history
-    garment/{new,[id]}       # create / detail-edit-delete
-    outfit/{new,[id]}        # builder / detail
-  src/
-    db/        port, migrations, expoAdapter, index
-    detection/ types, placeholderProvider, index
-    features/  ingestion, garments, outfits, preferences
-    services/  images, hash, ids
-    taxonomy/  taxonomy.ts + taxonomy.seed.json (derived)
-    components/ ui.tsx, ClassPicker.tsx
-    providers/ DatabaseProvider.tsx
-    theme/     design tokens + useTheme
-  test/        nodeSqliteAdapter.ts, run.ts
+app/            Expo Router screens: tabs (Home, Closet, Outfits, Plan, Profile), add/import flows,
+                detail screens and tools (3D try-on, shuffle, laundry, packing, wishlist, declutter…)
+src/features/   SQL repositories and pure logic, one folder per feature
+src/components/ shared UI
+src/db/         database port, device adapter, migrations
+src/services/   photo files, hashing, ids
+src/taxonomy/   the 66 garment classes (derived from research/phase3-taxonomy-spec)
+src/theme/      colour, type and spacing tokens
+test/           data and feature checks (real SQLite), screen tests
 ```
 
-## Database (SQLite, migrations v1–v8, tracked by PRAGMA user_version)
-`macro_categories`, `garment_classes` (seeded: 7 + 69), `ingestion_records` (UNIQUE `content_hash`), `garments`, `garment_attributes`, `image_metadata`, `outfits`, `outfit_garments` (PK `outfit_id,garment_id`), `preferences`. Foreign keys ON; `ON DELETE CASCADE` from garments/outfits into link + attribute tables. Only paths/metadata are stored — never image binaries. Originals live in `documentDirectory/wardrobe/originals`; processed assets get a separate folder for the future pipeline. Each original's byte size is recorded in the DB (on `ingestion_records` for imports, on `garments.bytes` for manually-added photos), so the Profile storage figure is summed with two O(1) queries — `SUM(ingestion_records.bytes)` + `SUM(garments.bytes WHERE ingestion_id IS NULL)` — each original counted once, instead of stat-ing every file on disk.
+## Database
+SQLite, forward-only migrations tracked by `PRAGMA user_version` (see `src/db/migrations.ts`). Only paths and metadata are stored, never image bytes; photos live in `documentDirectory/wardrobe/originals`.
+
+## 3D try-on
+Seven built-in bodies wear the chosen garments. Each garment class maps to a simple 3D shape with the garment's photo projected onto its front; a plain background is cut away on the device. It is a preview of colour and combination, **not** a reconstruction of the garment or a fit prediction. It runs in an Expo DOM component (three.js in a web view), so photos never leave the phone.
 
 ## Ingestion workflow (verified logic)
 Integrated camera (`app/ingest/camera.tsx`, live preview → capture → retake/use → multi-shot session) **or** gallery (multi-select) → review grid (remove individually) → confirm → per-photo: hash → dedupe (UNIQUE) → copy original locally → persist record + image metadata. Each photo commits independently, so an interrupted batch keeps everything already imported and re-running skips duplicates. Captured shots are handed to the review grid via `cameraBuffer` (drained on focus). Progress is shown; the UI is never blocked. Imported photos list how many garments came from each; open one to add a garment (the stored original is referenced, not re-copied), and repeat for every garment in the photo. Deleting a garment removes its image file only when the garment owns it — a garment created from an import leaves the shared ingestion original in place.

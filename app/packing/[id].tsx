@@ -1,5 +1,5 @@
 ﻿import React, { useCallback, useMemo, useState } from 'react';
-import { Alert, Pressable, View } from 'react-native';
+import { Alert, Share, Pressable, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { serialQueue } from '../../src/db/serialize';
@@ -21,7 +21,7 @@ import { PackingForm, packingFormFrom, type PackingFormState } from '../../src/c
 import { useUndo } from '../../src/components/Undo';
 import { LoadError, cancelEdit, confirmDestructive, errorText, useAction, useLoad, useUnsavedGuard } from '../../src/components/screen-helpers';
 import { numeric, radius, spacing, useTheme } from '../../src/theme';
-import { packedLabel, packingDates, tripDays } from '../../src/features/packing/display';
+import { packedLabel, packingDates, tripDays, packingShareText } from '../../src/features/packing/display';
 import { validatePackingList } from '../../src/features/packing/validation';
 import { snapshotPackingList } from '../../src/features/undo/snapshot';
 import { classById, prettyName } from '../../src/taxonomy/taxonomy';
@@ -208,6 +208,15 @@ export default function PackingListScreen() {
       router.replace(`/packing/${copy}`);
     }, 'Could not duplicate the list');
 
+  const shareList = () =>
+    void run(async () => {
+      const lines = items.map((i) => ({
+        label: [i.name?.trim() || prettyName(classById(i.class_id ?? -1)?.name ?? '') || 'Garment', i.color].filter(Boolean).join(', '),
+        packed: !!i.packed,
+      }));
+      await Share.share({ message: packingShareText(list.name, dates, lines) }, { dialogTitle: 'Share packing list' });
+    }, 'Could not share the list');
+
   const removeList = () =>
     confirmDestructive('Delete list', `Delete ${list.name}? The clothes stay in your closet.`, 'Delete', () =>
       void run(async () => {
@@ -305,6 +314,7 @@ export default function PackingListScreen() {
             <View style={{ gap: spacing.sm, paddingTop: spacing.md }}>
               <SectionHeader title="List" />
               <Rule />
+              <Button title="Share list" variant="secondary" onPress={shareList} disabled={busy} />
               <Button title="Duplicate list" variant="secondary" onPress={duplicate} disabled={busy} />
               <Button title="Delete this list" variant="danger" onPress={removeList} />
             </View>

@@ -35,7 +35,7 @@ export default function WearHistoryScreen() {
   const [moreError, setMoreError] = useState<string | null>(null);
 
   const fetcher = useCallback(() => planner.historyPage(PAGE + 1, 0), [planner]);
-  const { data, error, reload } = useLoad(fetcher);
+  const { data, error, reload } = useLoad(fetcher, { onResume: false }); // a reload would drop the older pages already opened
 
   // A fresh first page (on focus) replaces any pages loaded after it.
   useEffect(() => {

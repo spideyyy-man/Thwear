@@ -23,6 +23,10 @@ interface Props {
   items: WornItem[];
   /** Degrees around the mannequin: 0 front, 90 side, 180 back. */
   angle: number;
+  /** Bumped on every angle button press, so the same angle applies again after a drag. */
+  turn?: number;
+  /** Called if the web view cannot draw 3D. */
+  onFail?: () => Promise<void>;
   skin: string;
   dom?: import('expo/dom').DOMProps;
 }
@@ -190,7 +194,7 @@ function mannequin(b: BodyModel, skin: THREE.Material): THREE.Object3D {
   return group;
 }
 
-export default function Mannequin3D({ body, items, angle, skin }: Props) {
+export default function Mannequin3D({ body, items, angle, turn, onFail, skin }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<{ renderer: THREE.WebGLRenderer; scene: THREE.Scene; camera: THREE.PerspectiveCamera; controls: OrbitControls; draw: () => void } | null>(null);
   const looks = useRef(new Map<string, Promise<Look>>());
@@ -203,6 +207,7 @@ export default function Mannequin3D({ body, items, angle, skin }: Props) {
       renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
     } catch {
       setFailed(true);
+      void onFail?.();
       return;
     }
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
@@ -244,12 +249,12 @@ export default function Mannequin3D({ body, items, angle, skin }: Props) {
     const v = view.current;
     if (!v) return;
     const a = (angle * Math.PI) / 180;
-    const distance = 3.9;
+    const distance = 4.15; // fits the tall body wearing a hat
     v.controls.target.set(0, 0.95, 0);
     v.camera.position.set(Math.sin(a) * distance, 0.95, Math.cos(a) * distance);
     v.controls.update();
     v.draw();
-  }, [angle]);
+  }, [angle, turn]);
 
   useEffect(() => {
     const v = view.current;

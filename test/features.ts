@@ -16,6 +16,7 @@ import type { ByteReader, ByteWriter } from '../src/features/backup/zip';
 import { BODY_MODELS, bodyModel, shapeFor } from '../src/features/studio/models';
 import { isolate } from '../src/features/studio/cutout';
 import { GARMENT_CLASSES } from '../src/taxonomy/taxonomy';
+import { packingShareText } from '../src/features/packing/display';
 import { csvField } from '../src/features/export/csv';
 import { rebaseImagePaths, unusedRestoreDirs } from '../src/features/backup/paths';
 import { NO_TRIM, cropRect, trimBy } from '../src/features/garments/crop';
@@ -562,6 +563,10 @@ async function main() {
     // One flat colour has no garment to find: leave it whole.
     const flat = new Uint8ClampedArray(400).fill(255);
     assert.deepEqual(isolate(flat, 10, 10).box, { x: 0, y: 0, width: 10, height: 10 });
+  });
+
+  await check('packing list shares as a tick list', () => {
+    assert.equal(packingShareText('Goa', '1 – 3 May', [{ label: 'Tee', packed: true }, { label: 'Jeans', packed: false }]), 'Goa (1 – 3 May)\n[x] Tee\n[ ] Jeans');
   });
 
   await check('crop: always stays inside the photo and keeps at least a fifth', () => {
