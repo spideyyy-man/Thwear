@@ -1,12 +1,12 @@
 import type { SQLiteDB } from '../../db/port';
 import { newId } from '../../services/ids';
-import type { Garment, GarmentQuery, GarmentUpdate, MacroCount, NewGarment } from './types';
+import type { Garment, GarmentQuery, GarmentUpdate, MacroCount, NewGarment, RetireReason } from './types';
 
 /**
  * Structured attribute keys stored in garment_attributes. `season` is no longer collected in the UI but
  * stays readable so existing data survives and the field can return without a migration.
  */
-export const GARMENT_ATTRIBUTE_KEYS = ['brand', 'material', 'season'] as const;
+export const GARMENT_ATTRIBUTE_KEYS = ['brand', 'material', 'season', 'size', 'store', 'care', 'pattern', 'kept_at'] as const;
 export type GarmentAttributeKey = (typeof GARMENT_ATTRIBUTE_KEYS)[number];
 export type GarmentAttributes = Partial<Record<GarmentAttributeKey, string>>;
 
@@ -87,7 +87,7 @@ export class GarmentRepository {
 
   async list(limit = 500, offset = 0): Promise<Garment[]> {
     return this.db.getAllAsync<Garment>(
-      'SELECT * FROM garments ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?',
+      'SELECT * FROM garments WHERE retired_at IS NULL ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?',
       [limit, offset],
     );
   }
@@ -96,7 +96,7 @@ export class GarmentRepository {
     return this.db.getAllAsync<Garment>(
       `SELECT g.* FROM garments g
          JOIN garment_classes c ON c.id = g.class_id
-        WHERE c.macro_category_id = ?
+        WHERE c.macro_category_id = ? AND g.retired_at IS NULL
         ORDER BY g.created_at DESC`,
       [macroId],
     );
@@ -107,7 +107,7 @@ export class GarmentRepository {
     return this.db.getAllAsync<Garment>(
       `SELECT g.* FROM garments g
          LEFT JOIN garment_classes c ON c.id = g.class_id
-        WHERE g.name LIKE ? OR g.color LIKE ? OR REPLACE(c.name, '_', ' ') LIKE ?
+        WHERE g.retired_at IS NULL AND (g.name LIKE ? OR g.color LIKE ? OR REPLACE(c.name, '_', ' ') LIKE ?)
         ORDER BY g.created_at DESC`,
       [like, like, like],
     );
@@ -119,14 +119,14 @@ export class GarmentRepository {
    * a chosen sort order — all pushed into SQL with LIMIT/OFFSET so it stays fast at thousands of rows.
    */
   async query(q: GarmentQuery = {}): Promise<Garment[]> {
-    const where: string[] = [];
+    const where: string[] = [q.retired ? 'g.retired_at IS NOT NULL' : 'g.retired_at IS NULL'];
     const params: (string | number | null)[] = [];
     const search = q.search?.trim();
     if (search) {
       const like = `%${search}%`;
       where.push(
         "(g.name LIKE ? OR g.color LIKE ? OR REPLACE(c.name, '_', ' ') LIKE ? OR EXISTS " +
-          "(SELECT 1 FROM garment_attributes a WHERE a.garment_id = g.id AND a.key = 'brand' AND a.value LIKE ?))",
+          "(SELECT 1 FROM garment_attributes a WHERE a.garment_id = g.id AND a.key IN ('brand', 'pattern') AND a.value LIKE ?))",
       );
       params.push(like, like, like, like);
     }
@@ -153,9 +153,13 @@ export class GarmentRepository {
       where.push("EXISTS (SELECT 1 FROM garment_attributes a WHERE a.garment_id = g.id AND a.key = 'season' AND LOWER(a.value) = LOWER(?))");
       params.push(q.season);
     }
+    if (q.size) {
+      where.push("EXISTS (SELECT 1 FROM garment_attributes a WHERE a.garment_id = g.id AND a.key = 'size' AND LOWER(a.value) = LOWER(?))");
+      params.push(q.size);
+    }
     // Wear-based filters and sorts need a per-garment wear count and newest wear day.
     const needsWear =
-      q.neverWorn === true || !!q.notWornSince || q.sort === 'least-worn' || q.sort === 'cost-per-wear';
+      q.neverWorn === true || !!q.notWornSince || q.sort === 'least-worn' || q.sort === 'most-worn' || q.sort === 'cost-per-wear';
     if (q.neverWorn) where.push('wr.garment_id IS NULL');
     if (q.notWornSince) {
       where.push('(wr.last_worn IS NULL OR wr.last_worn < ?)');
@@ -171,7 +175,13 @@ export class GarmentRepository {
          ) wr ON wr.garment_id = g.id`
       : '';
     const order =
-      q.sort === 'name'
+      q.sort === 'oldest'
+        ? 'g.created_at ASC, g.id ASC'
+        : q.sort === 'most-worn'
+          ? 'COALESCE(wr.wears, 0) DESC, g.created_at DESC'
+          : q.sort === 'price'
+            ? 'g.purchase_price_cents IS NULL, g.purchase_price_cents DESC, g.created_at DESC'
+            : q.sort === 'name'
         ? "g.name = '' ASC, g.name COLLATE NOCASE ASC, g.created_at DESC" // unnamed garments last
         : q.sort === 'category'
           ? 'c.parent_category COLLATE NOCASE ASC, g.name COLLATE NOCASE ASC'
@@ -277,7 +287,8 @@ export class GarmentRepository {
   async duplicate(id: string, newGarmentId: string, updatedAt: string): Promise<string | null> {
     const src = await this.getById(id);
     if (!src) return null;
-    const attrs = await this.getAttributes(id);
+    // The copy is a new piece: the original's "Keep" in Declutter does not carry over.
+    const { kept_at: _kept, ...attrs } = await this.getAttributes(id);
     await this.db.withTransactionAsync(async () => {
       await this.create({
         id: newGarmentId,
@@ -373,26 +384,62 @@ export class GarmentRepository {
   }
 
   /** Distinct colours, brands, materials and seasons in use, for filters and suggestions. */
-  async filterOptions(): Promise<{ colors: string[]; brands: string[]; materials: string[]; seasons: string[] }> {
+  async filterOptions(): Promise<{ colors: string[]; brands: string[]; materials: string[]; seasons: string[]; sizes: string[] }> {
     const colors = await this.db.getAllAsync<{ v: string }>(
-      "SELECT MIN(TRIM(color)) AS v FROM garments WHERE TRIM(COALESCE(color, '')) <> '' GROUP BY LOWER(TRIM(color)) ORDER BY v",
+      "SELECT MIN(TRIM(color)) AS v FROM garments WHERE retired_at IS NULL AND TRIM(COALESCE(color, '')) <> '' GROUP BY LOWER(TRIM(color)) ORDER BY v",
     );
     const attr = (key: string) =>
       this.db.getAllAsync<{ v: string }>(
-        `SELECT MIN(value) AS v FROM garment_attributes WHERE key = ? AND value <> '' GROUP BY LOWER(value) ORDER BY v`,
+        `SELECT MIN(a.value) AS v FROM garment_attributes a JOIN garments g ON g.id = a.garment_id
+          WHERE a.key = ? AND a.value <> '' AND g.retired_at IS NULL GROUP BY LOWER(a.value) ORDER BY v`,
         [key],
       );
-    const [brands, materials, seasons] = await Promise.all([attr('brand'), attr('material'), attr('season')]);
+    const [brands, materials, seasons, sizes] = await Promise.all([attr('brand'), attr('material'), attr('season'), attr('size')]);
     return {
       colors: colors.map((r) => r.v),
       brands: brands.map((r) => r.v),
       materials: materials.map((r) => r.v),
       seasons: seasons.map((r) => r.v),
+      sizes: sizes.map((r) => r.v),
     };
   }
 
+  /** Take a garment out of the wardrobe while keeping its wear history, photo and outfits. */
+  async retire(id: string, reason: RetireReason, at: string): Promise<void> {
+    await this.db.runAsync('UPDATE garments SET retired_at = ?, retired_reason = ?, updated_at = ? WHERE id = ?', [at, reason, at, id]);
+  }
+
+  async unretire(id: string, at: string): Promise<void> {
+    await this.db.runAsync('UPDATE garments SET retired_at = NULL, retired_reason = NULL, updated_at = ? WHERE id = ?', [at, id]);
+  }
+
+  /**
+   * Owned garments that have sat unused: added before `addedBefore` and either never worn or last worn
+   * before `wornBefore`. Never-worn come first, then longest ago. Days are 'YYYY-MM-DD'.
+   */
+  async unworn(addedBefore: string, wornBefore: string): Promise<(Garment & { last_worn: string | null })[]> {
+    return this.db.getAllAsync<Garment & { last_worn: string | null }>(
+      `SELECT g.*, MAX(w.date) AS last_worn FROM garments g
+         LEFT JOIN wear_log_garments wg ON wg.garment_id = g.id
+         LEFT JOIN wear_log w ON w.id = wg.wear_id
+        WHERE g.retired_at IS NULL AND substr(g.created_at, 1, 10) <= ?
+        GROUP BY g.id
+       HAVING MAX(w.date) IS NULL OR MAX(w.date) < ?
+        ORDER BY MAX(w.date) IS NOT NULL, MAX(w.date), g.created_at, g.id`,
+      [addedBefore, wornBefore],
+    );
+  }
+
+  /** Owned garments of the same category and colour: "do I already have one of these?" */
+  async similar(classId: number, color: string): Promise<Garment[]> {
+    return this.db.getAllAsync<Garment>(
+      'SELECT * FROM garments WHERE retired_at IS NULL AND class_id = ? AND LOWER(TRIM(color)) = LOWER(TRIM(?)) ORDER BY created_at DESC, id',
+      [classId, color],
+    );
+  }
+
   async count(): Promise<number> {
-    const row = await this.db.getFirstAsync<{ n: number }>('SELECT COUNT(*) AS n FROM garments');
+    const row = await this.db.getFirstAsync<{ n: number }>('SELECT COUNT(*) AS n FROM garments WHERE retired_at IS NULL');
     return row?.n ?? 0;
   }
 
@@ -423,6 +470,7 @@ export class GarmentRepository {
       `SELECT c.macro_category_id AS macro_category_id, c.parent_category AS parent_category, COUNT(*) AS n
          FROM garments g
          JOIN garment_classes c ON c.id = g.class_id
+        WHERE g.retired_at IS NULL
         GROUP BY c.macro_category_id, c.parent_category
         ORDER BY n DESC`,
     );

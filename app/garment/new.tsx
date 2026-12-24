@@ -11,24 +11,31 @@ import { numeric, radius, spacing, useTheme } from '../../src/theme';
 import { ImageService } from '../../src/services/images';
 import { newId, nowIso } from '../../src/services/ids';
 import { validateGarment } from '../../src/features/garments/validation';
-import { parsePriceToCents, isIsoDate, isValidCurrencyText, normalizeCurrency } from '../../src/features/garments/money';
+import { centsToPriceText, parsePriceToCents, isIsoDate, isValidCurrencyText, normalizeCurrency } from '../../src/features/garments/money';
 import { useLoad, useUnsavedGuard } from '../../src/components/screen-helpers';
 import { Suggestions } from '../../src/components/Suggestions';
 import { flyToCloset } from '../../src/components/motion';
+import { garmentLabel } from '../../src/features/garments/display';
+import { toDateKey } from '../../src/features/planner/dates';
+
+const NO_EXTRA = { size: '', pattern: '', care: '', store: '' };
 
 export default function NewGarmentScreen() {
   const t = useTheme();
   const router = useRouter();
-  const { garments, ingestion } = useDb();
+  const { garments, ingestion, prefs, wishlist } = useDb();
   // Opened from an imported photo: only its id travels through the router (file URIs can be re-decoded
   // there). The stored original is looked up and referenced rather than copied again.
-  const params = useLocalSearchParams<{ ingestionId?: string }>();
+  const params = useLocalSearchParams<{ ingestionId?: string; wishId?: string }>();
   const [name, setName] = useState('');
   const [classId, setClassId] = useState<number | null>(null);
   const [color, setColor] = useState('');
   const [brand, setBrand] = useState('');
   const [material, setMaterial] = useState('');
   const [notes, setNotes] = useState('');
+  const [extra, setExtra] = useState(NO_EXTRA);
+  // Set while turning a wishlist entry into a garment; the entry is removed once the garment is saved.
+  const [wishId, setWishId] = useState<string | null>(params.wishId ?? null);
   const [season, setSeason] = useState('');
   const [purchaseDate, setPurchaseDate] = useState('');
   const [purchasePrice, setPurchasePrice] = useState('');
@@ -41,6 +48,32 @@ export default function NewGarmentScreen() {
   const [saving, setSaving] = useState(false);
   const [added, setAdded] = useState(0);
   const options = useLoad(useCallback(() => garments.filterOptions(), [garments]));
+  const lastCurrency = useLoad(useCallback(() => prefs.get('last_currency'), [prefs]));
+
+  useEffect(() => {
+    if (!params.wishId) return;
+    let active = true;
+    wishlist
+      .get(params.wishId)
+      .then((w) => {
+        if (!active || !w) return;
+        setName(w.name);
+        setClassId(w.class_id);
+        setColor(w.color ?? '');
+        setNotes(w.note ?? '');
+        setPurchasePrice(centsToPriceText(w.price_cents));
+        setCurrency(w.currency ?? '');
+        setPurchaseDate(toDateKey(new Date()));
+      })
+      .catch((e) => Alert.alert('Could not load the wish', e instanceof Error ? e.message : String(e)));
+    return () => {
+      active = false;
+    };
+  }, [params.wishId, wishlist]);
+
+  const twins = useLoad(
+    useCallback(() => (classId && color.trim() ? garments.similar(classId, color) : Promise.resolve([])), [garments, classId, color]),
+  );
 
   useEffect(() => {
     if (!params.ingestionId) return;
@@ -68,11 +101,6 @@ export default function NewGarmentScreen() {
   }
 
   async function pickImage() {
-    const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
-    if (!perm.granted) {
-      Alert.alert('Photo access needed', 'Enable photo access in Settings to choose a picture.');
-      return;
-    }
     applyPicked(await ImagePicker.launchImageLibraryAsync({ quality: 0.9, mediaTypes: ['images'], allowsEditing: true }));
   }
 
@@ -86,7 +114,7 @@ export default function NewGarmentScreen() {
   }
 
   // A photo that arrived from an import is not an edit by itself.
-  const dirty = [name, color, brand, material, season, notes, purchaseDate, purchasePrice, currency].some((v) => v.trim()) || classId != null || (imageUri != null && !preStoredPath);
+  const dirty = [name, color, brand, material, season, notes, purchaseDate, purchasePrice, currency, ...Object.values(extra)].some((v) => v.trim()) || classId != null || (imageUri != null && !preStoredPath);
   const allowLeave = useUnsavedGuard(dirty);
 
   /** Clear the form for the next garment. A photo from an import stays: it may hold several. */
@@ -98,6 +126,7 @@ export default function NewGarmentScreen() {
     setMaterial('');
     setSeason('');
     setNotes('');
+    setExtra(NO_EXTRA);
     setPurchaseDate('');
     setPurchasePrice('');
     setCurrency('');
@@ -160,17 +189,26 @@ export default function NewGarmentScreen() {
           bytes: imageBytes,
           purchase_date: purchaseDate.trim() || null,
           purchase_price_cents: typeof priceCents === 'number' ? priceCents : null,
-          purchase_currency: normalizeCurrency(currency),
+          // A price typed without a code is in the currency used last time.
+          purchase_currency: normalizeCurrency(currency) ?? (typeof priceCents === 'number' ? (lastCurrency.data ?? null) : null),
           created_at: ts,
           updated_at: ts,
         },
-        { brand: brand.trim(), material: material.trim(), season: season.trim() },
+        { brand: brand.trim(), material: material.trim(), season: season.trim(), ...extra },
         );
       } catch (e) {
         // The row was rolled back; remove the copied photo so it is not left behind.
         if (copied) await ImageService.deleteFile(copied);
         throw e;
       }
+      if (wishId) {
+        // The garment is saved; a wish that fails to clear can be removed by hand.
+        await wishlist.remove(wishId).catch(() => {});
+        setWishId(null);
+      }
+      const code = normalizeCurrency(currency);
+      // Only a convenience default: failing to remember it must not report the saved garment as unsaved.
+      if (code) await prefs.set('last_currency', code).then(lastCurrency.reload, () => {});
       flyToCloset();
       if (addAnother) {
         another();
@@ -194,7 +232,15 @@ export default function NewGarmentScreen() {
   );
 
   return (
-    <Screen scroll>
+    <Screen
+      scroll
+      footer={
+        <View style={{ flexDirection: 'row', gap: spacing.sm }}>
+          <Button title="Save and add another" variant="secondary" onPress={() => void save(true)} disabled={saving} style={{ flex: 1 }} />
+          <Button title="Save garment" onPress={() => void save()} loading={saving} style={{ flex: 1 }} />
+        </View>
+      }
+    >
       {added > 0 ? (
         <View style={{ gap: spacing.sm }}>
           <AppText variant="label" color={t.success} style={numeric}>
@@ -238,6 +284,13 @@ export default function NewGarmentScreen() {
             <ColorPicker value={color} onChange={setColor} />
             <TextField value={color} onChangeText={setColor} placeholder="Or type a custom colour" />
           </Field>
+          {twins.data?.length ? (
+            <View accessibilityLiveRegion="polite">
+              <AppText variant="caption" color={t.muted}>
+                You already own {twins.data.length} like this: {twins.data.slice(0, 3).map(garmentLabel).join(', ')}.
+              </AppText>
+            </View>
+          ) : null}
           <Field label="Name">
             <TextField value={name} onChangeText={setName} placeholder="e.g. Navy Oxford Shirt" />
           </Field>
@@ -258,19 +311,30 @@ export default function NewGarmentScreen() {
           <Field label="Season">
             <TextField value={season} onChangeText={setSeason} placeholder="e.g. Summer" />
           </Field>
+          <Field label="Size">
+            <TextField value={extra.size} onChangeText={(size) => setExtra((x) => ({ ...x, size }))} placeholder="e.g. M or 32" />
+          </Field>
+          <Field label="Pattern">
+            <TextField value={extra.pattern} onChangeText={(pattern) => setExtra((x) => ({ ...x, pattern }))} placeholder="e.g. Striped" />
+          </Field>
+          <Field label="Care">
+            <TextField value={extra.care} onChangeText={(care) => setExtra((x) => ({ ...x, care }))} placeholder="e.g. Cold wash" />
+          </Field>
         </>,
       )}
 
       {section(
         'Purchase',
         <>
+          <Field label="Bought at">
+            <TextField value={extra.store} onChangeText={(store) => setExtra((x) => ({ ...x, store }))} placeholder="Shop or website" />
+          </Field>
           <Field label="Purchase date">
             <TextField
               value={purchaseDate}
               onChangeText={setPurchaseDate}
               placeholder="YYYY-MM-DD"
-              keyboardType="numbers-and-punctuation"
-              autoCapitalize="none"
+              date
             />
           </Field>
           <View style={{ flexDirection: 'row', gap: spacing.sm }}>
@@ -281,7 +345,7 @@ export default function NewGarmentScreen() {
             </View>
             <View style={{ flex: 1 }}>
               <Field label="Currency">
-                <TextField value={currency} onChangeText={setCurrency} placeholder="USD" autoCapitalize="characters" maxLength={3} />
+                <TextField value={currency} onChangeText={setCurrency} placeholder={lastCurrency.data ?? 'USD'} autoCapitalize="characters" maxLength={3} />
               </Field>
             </View>
           </View>
@@ -292,11 +356,6 @@ export default function NewGarmentScreen() {
       )}
 
       {section('Notes', <TextField value={notes} onChangeText={setNotes} multiline placeholder="Optional" />)}
-
-      <View style={{ gap: spacing.sm, marginTop: spacing.sm }}>
-        <Button title="Save garment" onPress={() => void save()} loading={saving} />
-        <Button title="Save and add another" variant="secondary" onPress={() => void save(true)} disabled={saving} />
-      </View>
     </Screen>
   );
 }

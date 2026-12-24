@@ -14,9 +14,11 @@ import {
   View,
   ViewStyle,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useScrollToTop } from 'expo-router';
+import { HeaderHeightContext } from 'expo-router/react-navigation';
+import { formatDateInput } from '../features/garments/money';
 import { PressableScale, useReducedMotion } from './motion';
 import { numeric, radius, spacing, type as typ, useTheme } from '../theme';
 
@@ -28,12 +30,18 @@ export function Screen({
   children,
   scroll = false,
   padded = true,
+  footer,
 }: {
   children: React.ReactNode;
   scroll?: boolean;
   padded?: boolean;
+  /** Actions pinned under a scrolling screen, so they never need scrolling to. */
+  footer?: React.ReactNode;
 }) {
   const t = useTheme();
+  const { bottom } = useSafeAreaInsets();
+  // KeyboardAvoidingView measures from below the navigator header, so it has to be told its height.
+  const headerHeight = React.useContext(HeaderHeightContext) ?? 0;
   const scroller = React.useRef<React.ComponentRef<typeof ScrollView>>(null);
   useScrollToTop(scroller); // tapping the active tab returns to the top
   const inner = (
@@ -46,7 +54,7 @@ export function Screen({
       {scroll ? (
         // Keyboard-aware: inputs stay visible and the save button remains reachable when the keyboard
         // opens (keyboardShouldPersistTaps lets a tap hit a button while the keyboard is up).
-        <KeyboardAvoidingView style={{ flex: 1 }} behavior="padding">
+        <KeyboardAvoidingView style={{ flex: 1 }} behavior="padding" keyboardVerticalOffset={headerHeight}>
           <ScrollView
             ref={scroller}
             keyboardShouldPersistTaps="handled"
@@ -56,6 +64,14 @@ export function Screen({
           >
             {children}
           </ScrollView>
+          {footer ? (
+            <View style={{ backgroundColor: t.bg }}>
+              <Rule />
+              <View style={{ padding: spacing.md, paddingHorizontal: spacing.lg, paddingBottom: spacing.md + bottom, gap: spacing.sm }}>
+                {footer}
+              </View>
+            </View>
+          ) : null}
         </KeyboardAvoidingView>
       ) : (
         inner
@@ -356,7 +372,10 @@ export function TextField({
   keyboardType,
   autoCapitalize,
   maxLength,
+  date = false,
 }: {
+  /** Number pad that inserts the dashes of YYYY-MM-DD. */
+  date?: boolean;
   secure?: boolean;
   value: string;
   onChangeText: (v: string) => void;
@@ -375,11 +394,11 @@ export function TextField({
     <TextInput
       value={value}
       secureTextEntry={secure}
-      keyboardType={keyboardType}
+      keyboardType={date ? 'number-pad' : keyboardType}
       autoCapitalize={secure ? 'none' : autoCapitalize}
       maxLength={maxLength}
       accessibilityLabel={label ?? placeholder}
-      onChangeText={onChangeText}
+      onChangeText={date ? (v) => onChangeText(formatDateInput(v)) : onChangeText}
       onFocus={() => setFocused(true)}
       onBlur={() => setFocused(false)}
       placeholder={placeholder}

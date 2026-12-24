@@ -15,28 +15,33 @@ export interface Filters {
   brand: string | null;
   material: string | null;
   season: string | null;
+  size: string | null;
   sort: GarmentSort;
   availableOnly: boolean;
   favoritesOnly: boolean;
   laundryOnly: boolean;
   wear: WearFilter;
+  retired: boolean;
 }
 
 export const NO_FILTERS: Filters = {
-  macro: null, color: null, brand: null, material: null, season: null, sort: 'recent',
-  availableOnly: false, favoritesOnly: false, laundryOnly: false, wear: null,
+  macro: null, color: null, brand: null, material: null, season: null, size: null, sort: 'recent',
+  availableOnly: false, favoritesOnly: false, laundryOnly: false, wear: null, retired: false,
 };
 
 /** How many filters narrow the list (sorting does not). */
 export const filterCount = (f: Filters) =>
-  [f.macro != null, f.color, f.brand, f.material, f.season, f.availableOnly, f.favoritesOnly, f.laundryOnly, f.wear]
+  [f.macro != null, f.color, f.brand, f.material, f.season, f.size, f.availableOnly, f.favoritesOnly, f.laundryOnly, f.wear, f.retired]
     .filter(Boolean).length;
 
 const SORTS: { key: GarmentSort; label: string }[] = [
   { key: 'recent', label: 'Recent' },
+  { key: 'oldest', label: 'Oldest' },
   { key: 'name', label: 'A–Z' },
   { key: 'category', label: 'Category' },
+  { key: 'most-worn', label: 'Most worn' },
   { key: 'least-worn', label: 'Least worn' },
+  { key: 'price', label: 'Price: high' },
   { key: 'cost-per-wear', label: 'Cost per wear' },
 ];
 
@@ -47,6 +52,7 @@ export function ClosetFilters({
   brands,
   materials,
   seasons,
+  sizes,
   onChange,
   onClose,
 }: {
@@ -56,6 +62,7 @@ export function ClosetFilters({
   brands: string[];
   materials: string[];
   seasons: string[];
+  sizes: string[];
   onChange: (next: Filters) => void;
   onClose: () => void;
 }) {
@@ -85,6 +92,7 @@ export function ClosetFilters({
               <Chip label="Favourites" selected={value.favoritesOnly} onPress={() => set({ favoritesOnly: !value.favoritesOnly })} />
               <Chip label="Available" selected={value.availableOnly} onPress={() => set({ availableOnly: !value.availableOnly, laundryOnly: false })} />
               <Chip label="In laundry" selected={value.laundryOnly} onPress={() => set({ laundryOnly: !value.laundryOnly, availableOnly: false })} />
+              <Chip label="Retired" selected={value.retired} onPress={() => set({ retired: !value.retired })} />
             </>
           ))}
           {group('Wear', (
@@ -96,6 +104,9 @@ export function ClosetFilters({
           {group('Category', MACRO_CATEGORIES.map((m) => (
             <Chip key={m.id} label={prettyName(m.name)} selected={value.macro === m.id} onPress={() => set({ macro: value.macro === m.id ? null : m.id })} />
           )))}
+          {sizes.length > 0 ? group('Size', sizes.map((s) => (
+            <Chip key={s} label={s} selected={value.size === s} onPress={() => set({ size: value.size === s ? null : s })} />
+          ))) : null}
           {colors.length > 0 ? group('Colour', colors.map((c) => (
             <Chip key={c} label={c} selected={value.color === c} onPress={() => set({ color: value.color === c ? null : c })} />
           ))) : null}

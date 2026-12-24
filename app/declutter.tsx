@@ -1,0 +1,80 @@
+import React, { useCallback } from 'react';
+import { Pressable, View } from 'react-native';
+import { useRouter } from 'expo-router';
+import { useDb } from '../src/providers/DatabaseProvider';
+import { AppText, Button, Card, EmptyState, LoadingView, Screen } from '../src/components/ui';
+import { GarmentThumb } from '../src/components/GarmentThumb';
+import { LoadError, confirmDestructive, useAction, useLoad } from '../src/components/screen-helpers';
+import { spacing, useTheme } from '../src/theme';
+import { nowIso } from '../src/services/ids';
+import { garmentLabel } from '../src/features/garments/display';
+import { formatIsoDate } from '../src/features/garments/money';
+import { addDays, toDateKey } from '../src/features/planner/dates';
+import type { Garment, RetireReason } from '../src/features/garments/types';
+
+export default function DeclutterScreen() {
+  const t = useTheme();
+  const router = useRouter();
+  const { garments } = useDb();
+  const { busy, run } = useAction();
+
+  const fetcher = useCallback(async () => {
+    const today = toDateKey(new Date());
+    const candidates = await garments.unworn(addDays(today, -90), addDays(today, -365));
+    // "Keep" silences a piece for six months.
+    const keptSince = addDays(today, -180);
+    const attrs = await Promise.all(candidates.map((g) => garments.getAttributes(g.id)));
+    return candidates.filter((_, i) => (attrs[i]!.kept_at ?? '') < keptSince);
+  }, [garments]);
+  const { data, error, reload } = useLoad(fetcher);
+
+  if (error) return <Screen><LoadError message={error} onRetry={reload} /></Screen>;
+  if (!data) return <LoadingView />;
+
+  const change = (action: () => Promise<unknown>) =>
+    void run(async () => {
+      await action();
+      reload();
+    }, 'Could not save');
+  const retire = (g: Garment, reason: RetireReason) =>
+    confirmDestructive(`Mark as ${reason.toLowerCase()}`, `${garmentLabel(g)} leaves your closet. Its history is kept.`, reason, () =>
+      change(() => garments.retire(g.id, reason, nowIso())),
+    );
+
+  return (
+    <Screen scroll>
+      {data.length === 0 ? (
+        <EmptyState icon="sparkles-outline" title="Nothing to review" message="Clothes not worn for a year, or never worn after three months, show up here." />
+      ) : (
+        <View style={{ gap: spacing.md }}>
+          <AppText variant="caption" color={t.muted}>
+            {data.length} to review: not worn for a year, or never worn after three months.
+          </AppText>
+          {data.map((g) => (
+            <Card key={g.id} style={{ gap: spacing.md }}>
+              <Pressable
+                onPress={() => router.push(`/garment/${g.id}`)}
+                accessibilityRole="button"
+                style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.md }}
+              >
+                <GarmentThumb uri={g.image_path} style={{ width: 64 }} />
+                <View style={{ flex: 1, gap: spacing.xxs }}>
+                  <AppText variant="heading">{garmentLabel(g)}</AppText>
+                  <AppText variant="caption" color={t.muted}>
+                    {g.last_worn ? `Last worn ${formatIsoDate(g.last_worn)}` : 'Never worn'}
+                  </AppText>
+                </View>
+              </Pressable>
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm }}>
+                <Button title="Keep" variant="secondary" disabled={busy} onPress={() => change(() => garments.setAttributes(g.id, { kept_at: toDateKey(new Date()) }))} />
+                <Button title="Donate" variant="ghost" disabled={busy} onPress={() => retire(g, 'Donated')} />
+                <Button title="Sell" variant="ghost" disabled={busy} onPress={() => retire(g, 'Sold')} />
+                <Button title="Discard" variant="ghost" disabled={busy} onPress={() => retire(g, 'Discarded')} />
+              </View>
+            </Card>
+          ))}
+        </View>
+      )}
+    </Screen>
+  );
+}

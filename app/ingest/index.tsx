@@ -56,8 +56,7 @@ export default function IngestScreen() {
   }
 
   async function addFromGallery() {
-    const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
-    if (!perm.granted) return denied('gallery');
+    // The system photo picker needs no storage permission.
     const res = await ImagePicker.launchImageLibraryAsync({
       allowsMultipleSelection: true,
       selectionLimit: 0,

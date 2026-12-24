@@ -5,65 +5,32 @@
 Everything that can be built and checked without an Android phone is done. Camera, photo files,
 pickers, system dialogs, theme switching and TalkBack have never run on a device.
 
-## Evidence
+## Blockers before release (2026-12-24)
 
-| Check | Result |
-|---|---|
-| Typecheck | clean |
-| Tests | 270 data checks, 40 feature checks, 21 screen tests passed |
-| Android bundle | `npx expo export --platform android` succeeds |
-| Damaged backups (600 random truncations/bit flips) | each rejected, or read back identical |
-| Crafted photo path in a backup | rejected, nothing written |
-| Merge restore | device wins; nothing already present changes |
-| Purchase fields | survive export, restore and merge |
-| Browser, 390 px | screens render, main flows work, no console errors |
-| Browser, 1,000 garments | closet showed in about 2.5 s, only visible tiles rendered |
-| Text colour contrast | changed colours are 4.5:1 or better |
-| Scale, 1,500 garments | warm median: closet 8 ms, outfits 82 ms, insights 13 ms, bulk 64 ms, backup 61 ms |
-| Editorial UI pass | every screen and shared component rebuilt on one token set; source-level only, not seen on a device |
+1. **The published 1.0.0 APK is signed with the public Android debug key.** Signing support is in place
+   (`BUILDING_ANDROID.md`); the key's passwords must be added locally and a new APK built and released.
+2. Run the device checklist in `TESTING_AND_ACCEPTANCE.md`, backup and restore first. Nothing here has
+   been verified on a phone, including gallery import now that no storage permission is requested.
+3. For Google Play: build an AAB, publish `PRIVACY.md` at a public URL with a contact address.
 
-## What changed this round
-- Detection architecture removed; import is manual-first with no model or placeholder result.
-- Migration v9 adds purchase date/price/currency; cost per wear and currency-separated spend in insights.
-- Closet filters gained material and season.
-- Wear records are protected by `WearConflictError`; nothing is auto-marked worn.
-- A "finish your import" queue adds garments to photos that were imported without one.
-- Garment details show wear count, last worn and cost per wear.
-- A wear can be logged from individual clothes without saving an outfit first.
-- The closet can filter to never-worn or not-worn-in-6-months garments and sort by least worn or cost per wear.
-- Outfits can carry a photo, and archiving replaces deleting so an outfit keeps its photo, plans and wear history.
-- A garment shows how many days it has been in the wash, on its screen and in the closet.
-- Search from Home finds garments and outfits in one place, reusing the existing queries.
-- Wear history browses every recorded day in pages, with the clothes worn and a jump into Plan.
-- Packing lists: name a trip, add clothes from the closet, tick them off with a progress bar; a garment
-  can be on several lists, deleting a list keeps the clothes and can be undone, and lists travel in backup.
-- Export the closet or the wear log as a CSV spreadsheet to a folder the user picks; records only, no
-  photos, with an Excel-safe UTF-8 BOM and correct quoting for commas, quotes and line breaks.
-- Share an outfit as plain text through the system share sheet (`Share.share`, built in); the photo is
-  never attached, so nothing leaves the phone by itself.
-- Home offers **Pack for <trip>** with how soon it starts and how much is packed, for a trip two weeks
-  out or under way, and hides it once everything is packed or the trip ends.
-- Backup gained merge restore and collision-safe folder stamps.
-- Home no longer double-promotes onboarding; accessibility labels and headings added.
-- Unused `query-string` removed, eliminating both high advisories.
-- Interface rebuilt as one editorial system: warm paper, serif headings, hairline rules, tabular
-  numerals, focused inputs, and a single `scrim` for controls over photos. All screens restyled.
+## Changed in 1.1.0
 
-## Defects found by adversarial testing, now fixed
-- Two writes at once (fast taps) failed, and on the device could roll back the first one.
-- The crop preview distorted the photo.
-- Leaving with an unsaved outfit edit or unimported photos lost them without asking.
-- A restore killed part-way left an unused folder; it is now removed at the next start.
-- Light-theme accent, success and warning text, and dark-theme danger, were below 4.5:1.
-- "Worn today" could silently replace that day's record (now a conflict unless explicit `replace`).
+- Release signing plugin; microphone, overlay and media-library permissions removed.
+- Fixed `Â·` showing instead of a separator on Home and Packing.
+- New garment: save buttons pinned to the bottom; the last currency is remembered.
+- Dates are typed on a number pad with dashes inserted.
+- Readable category names, higher-contrast tab labels, Home actions moved up.
 
-## Blockers before release
-1. Run the device checklist in `TESTING_AND_ACCEPTANCE.md`, backup and restore first, and confirm the
-   editorial UI reads correctly in light and dark.
-2. No `eas.json` / build setup, and no signed release build has been made or tried.
-3. Phases 0–10 are committed as `db2c8b7`; the feature work since (import queue, wear stats, ad-hoc
-   wear, closet wear filters, outfit photo/archive, laundry dates, global search, wear-history browse,
-   packing lists, CSV export, text share, trip reminder) is uncommitted on `feature/manual-first`. Nothing has been pushed or merged.
+Automated: typecheck clean, 270 data checks, 42 feature checks, 21 screen tests.
+
+## Also in 1.1.0: 25 functional additions (schema v14)
+Sizes (with a closet filter), patterns, care notes and where bought; retiring sold, donated or discarded
+clothes without losing history; wishlist with "I bought it"; "you already own similar"; outfit shuffle;
+declutter review; "Wore it today"; rediscover card; more closet sorts and a denser grid; 90-day use,
+streak, monthly days, spend by year, brands and a shareable summary; laundry screen and optional
+auto-laundry; copy last week and clear week; pack an outfit; duplicate a packing list.
+
+Backups made by this version cannot be restored by 1.0.0. None of these screens has been tried on a phone.
 
 ## Known limitations
 - Backups are encrypted only if a password is set; no ZIP64 (4 GB, 65,535 files).

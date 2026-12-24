@@ -255,6 +255,26 @@ export const MIGRATIONS: Migration[] = [
       CREATE INDEX IF NOT EXISTS idx_packing_items_garment ON packing_list_items(garment_id);
     `,
   },
+  {
+    version: 14,
+    name: 'retired_garments_and_wishlist',
+    // A garment that left the wardrobe keeps its history instead of being deleted. NULL = still owned.
+    // Wishlist rows are things not owned yet, so they live apart from garments and never affect counts.
+    up: `
+      ALTER TABLE garments ADD COLUMN retired_at TEXT;
+      ALTER TABLE garments ADD COLUMN retired_reason TEXT;
+      CREATE TABLE IF NOT EXISTS wishlist (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        class_id INTEGER,
+        color TEXT,
+        price_cents INTEGER,
+        currency TEXT,
+        note TEXT,
+        created_at TEXT NOT NULL
+      );
+    `,
+  },
 ];
 
 /** Apply pending migrations. Returns the resulting schema version. */

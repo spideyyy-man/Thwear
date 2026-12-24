@@ -11,7 +11,7 @@ password the same bytes are encrypted and the name ends `.zip.enc` (see below).
 
 Tables, in insert order: `ingestion_records`, `garments`, `garment_attributes`, `image_metadata`,
 `outfits`, `outfit_garments`, `outfit_plans`, `wear_log`, `wear_log_garments`, `collections`,
-`collection_outfits` (both since schema 8; older backups lack them), `preferences`.
+`collection_outfits` (both since schema 8; older backups lack them), `preferences`, `wishlist` (since schema 14).
 Taxonomy tables are seeded by the app and are not included. There are no credentials in the app.
 
 Photo path columns hold the asset name (`assets/3.jpg`), or `missing/<n>` for a photo that was already

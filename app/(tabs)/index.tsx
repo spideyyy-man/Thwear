@@ -1,7 +1,7 @@
 ﻿import React, { useCallback } from 'react';
 import { Alert, Pressable, ScrollView, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { useRouter } from 'expo-router';
+import { useRouter, type Href } from 'expo-router';
 import { useDb } from '../../src/providers/DatabaseProvider';
 import { AppText, Button, Card, EmptyState, LoadingView, Rule, Screen, SectionHeader, StatTile } from '../../src/components/ui';
 import { GarmentThumb } from '../../src/components/GarmentThumb';
@@ -10,7 +10,7 @@ import { FadeIn, PressableScale } from '../../src/components/motion';
 import { LoadError, errorText, useLoad } from '../../src/components/screen-helpers';
 import { numeric, spacing, useTheme } from '../../src/theme';
 import { backupStatus } from '../../src/features/backup/reminder';
-import { formatDay, toDateKey } from '../../src/features/planner/dates';
+import { addDays, formatDay, toDateKey } from '../../src/features/planner/dates';
 import { garmentLabel } from '../../src/features/garments/display';
 import { packedLabel } from '../../src/features/packing/display';
 import { tripReminder } from '../../src/features/packing/reminder';
@@ -79,6 +79,43 @@ function NavRow({
   );
 }
 
+const TOOLS = [
+  { title: 'Shuffle', icon: 'shuffle-outline', href: '/shuffle' },
+  { title: 'Laundry', icon: 'water-outline', href: '/laundry' },
+  { title: 'Insights', icon: 'bar-chart-outline', href: '/insights' },
+  { title: 'Wear history', icon: 'time-outline', href: '/history' },
+  { title: 'Packing', icon: 'briefcase-outline', href: '/packing' },
+  { title: 'Wishlist', icon: 'gift-outline', href: '/wishlist' },
+  { title: 'Declutter', icon: 'leaf-outline', href: '/declutter' },
+] as const;
+
+function Tile({ title, icon, onPress }: { title: string; icon: IoniconName; onPress: () => void }) {
+  const t = useTheme();
+  return (
+    <PressableScale
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityLabel={title}
+      style={{
+        flexGrow: 1,
+        flexBasis: '45%',
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: spacing.md,
+        minHeight: 56,
+        paddingHorizontal: spacing.lg,
+        backgroundColor: t.card,
+        borderWidth: 1,
+        borderColor: t.border,
+        borderRadius: 8,
+      }}
+    >
+      <Ionicons name={icon} size={18} color={t.accent} accessibilityElementsHidden importantForAccessibility="no" />
+      <AppText variant="label" numberOfLines={2} style={{ flex: 1 }}>{title}</AppText>
+    </PressableScale>
+  );
+}
+
 export default function HomeScreen() {
   const t = useTheme();
   const router = useRouter();
@@ -96,6 +133,8 @@ export default function HomeScreen() {
       planner.wornBetween(today, today),
       packing.list(),
     ]);
+    // Something owned for a while and not worn lately, to nudge it back into rotation.
+    const forgotten = (await garments.unworn(addDays(today, -30), addDays(today, -60))).find((g) => g.available);
     const days = await db.getFirstAsync<{ n: number }>('SELECT (SELECT COUNT(*) FROM outfit_plans) + (SELECT COUNT(*) FROM wear_log) AS n');
     const [dismissed, lastBackup] = await Promise.all([prefs.get('guide_dismissed'), prefs.get('last_backup_at')]);
     return {
@@ -111,6 +150,8 @@ export default function HomeScreen() {
       next: upcoming.find((p) => p.date > today),
       wornToday: worn[0],
       lists,
+      forgotten,
+      retired: (await db.getFirstAsync<{ n: number }>('SELECT COUNT(*) AS n FROM garments WHERE retired_at IS NOT NULL'))?.n ?? 0,
     };
   }, [db, garments, ingestion, outfits, planner, prefs, packing]);
   const { data, error, reload } = useLoad(fetcher);
@@ -123,7 +164,7 @@ export default function HomeScreen() {
     { label: 'Put an outfit together', done: data.outfitCount > 0, go: () => router.push('/outfit/new') },
     { label: 'Plan a day', done: data.plannedDays > 0, go: () => router.push('/plan') },
   ];
-  const isEmpty = data.total === 0 && data.imported === 0;
+  const isEmpty = data.total === 0 && data.imported === 0 && data.retired === 0;
   // The empty state already leads with the same first steps, so showing both buries the main action.
   const showGuide = !isEmpty && !data.guideDismissed && steps.some((s) => !s.done);
   const backup = backupStatus(data.lastBackup, new Date(), !isEmpty);
@@ -134,7 +175,7 @@ export default function HomeScreen() {
     : data.todayPlan
       ? `Today: ${data.todayPlan.outfit_name}`
       : 'Nothing planned today';
-  const todaySubtitle = data.next ? `Next: ${formatDay(data.next.date)} Â· ${data.next.outfit_name}` : 'Open the planner';
+  const todaySubtitle = data.next ? `Next: ${formatDay(data.next.date)} · ${data.next.outfit_name}` : 'Open the planner';
 
   return (
     <Screen scroll>
@@ -198,6 +239,11 @@ export default function HomeScreen() {
           <>
             <NavRow title={todayTitle} subtitle={todaySubtitle} icon="calendar-outline" onPress={() => router.push('/plan')} />
 
+            <View style={{ flexDirection: 'row', gap: spacing.md }}>
+              <Button title="Add photos" onPress={() => router.push('/ingest')} style={{ flex: 1 }} />
+              <Button title="New outfit" variant="secondary" onPress={() => router.push('/outfit/new')} style={{ flex: 1 }} />
+            </View>
+
             {trip ? (
               <NavRow
                 title={`Pack for ${trip.list.name}`}
@@ -236,15 +282,19 @@ export default function HomeScreen() {
               </Card>
             ) : null}
 
-            <NavRow title="Insights" subtitle="What you own and what you actually wear" icon="bar-chart-outline" onPress={() => router.push('/insights')} />
+            {data.forgotten ? (
+              <NavRow
+                title={`Rediscover: ${garmentLabel(data.forgotten)}`}
+                subtitle={data.forgotten.last_worn ? `Last worn ${formatDay(data.forgotten.last_worn)}` : 'You have not worn this yet'}
+                icon="sparkles-outline"
+                onPress={() => router.push(`/garment/${data.forgotten!.id}`)}
+              />
+            ) : null}
 
-            <NavRow title="Wear history" subtitle="Every day you have recorded, with what you wore" icon="time-outline" onPress={() => router.push('/history')} />
-
-            <NavRow title="Packing" subtitle="Clothes to take on a trip, ticked off as you pack" icon="briefcase-outline" onPress={() => router.push('/packing')} />
-
-            <View style={{ flexDirection: 'row', gap: spacing.md }}>
-              <Button title="Add photos" onPress={() => router.push('/ingest')} style={{ flex: 1 }} />
-              <Button title="New outfit" variant="secondary" onPress={() => router.push('/outfit/new')} style={{ flex: 1 }} />
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm }}>
+              {TOOLS.map((tool) => (
+                <Tile key={tool.href} title={tool.title} icon={tool.icon} onPress={() => router.push(tool.href as Href)} />
+              ))}
             </View>
           </>
         )}

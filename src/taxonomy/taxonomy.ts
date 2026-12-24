@@ -24,8 +24,33 @@ export const GARMENT_CLASSES: GarmentClass[] = seed.classes as GarmentClass[];
 export const SPECIAL_OUTCOMES: GarmentClass[] = seed.special_outcomes as GarmentClass[];
 export const ALL_CLASSES: GarmentClass[] = [...GARMENT_CLASSES, ...SPECIAL_OUTCOMES];
 
-/** Human label, e.g. "t_shirt" -> "T Shirt". */
+// Names whose word-by-word capitalisation reads wrong.
+const LABELS: Record<string, string> = {
+  t_shirt: 'T-shirt',
+  blouse_top: 'Blouse / top',
+  tank_camisole: 'Tank / camisole',
+  sweater_pullover: 'Sweater',
+  sweatshirt_hoodie: 'Sweatshirt / hoodie',
+  trousers_formal: 'Formal trousers',
+  joggers_trackpants: 'Joggers',
+  coat_overcoat: 'Coat',
+  puffer_winter_coat: 'Puffer jacket',
+  waistcoat_vest: 'Waistcoat / vest',
+  blouse_choli: 'Blouse / choli',
+  salwar_kameez: 'Salwar kameez',
+  lehenga_choli: 'Lehenga choli',
+  sharara_gharara: 'Sharara / gharara',
+  slippers_flipflops: 'Slippers / flip-flops',
+  wallet_clutch: 'Wallet / clutch',
+  cap_hat: 'Cap / hat',
+  headwear_ethnic: 'Ethnic headwear',
+  scarf_stole: 'Scarf / stole',
+};
+
+/** Human label, e.g. "t_shirt" -> "T-shirt". */
 export function prettyName(name: string): string {
+  const label = LABELS[name];
+  if (label) return label;
   return name
     .split('_')
     .map((w) => (w.length ? w.charAt(0).toUpperCase() + w.slice(1) : w))

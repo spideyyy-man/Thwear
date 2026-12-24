@@ -22,7 +22,13 @@ export interface Garment {
   purchase_currency: string | null;
   created_at: string;
   updated_at: string;
+  /** ISO timestamp of when it left the wardrobe; null while it is still owned. */
+  retired_at: string | null;
+  retired_reason: RetireReason | null;
 }
+
+export const RETIRE_REASONS = ['Sold', 'Donated', 'Discarded'] as const;
+export type RetireReason = (typeof RETIRE_REASONS)[number];
 
 export interface NewGarment {
   id: string;
@@ -60,7 +66,7 @@ export interface MacroCount {
   n: number;
 }
 
-export type GarmentSort = 'recent' | 'name' | 'category' | 'least-worn' | 'cost-per-wear';
+export type GarmentSort = 'recent' | 'oldest' | 'name' | 'category' | 'most-worn' | 'least-worn' | 'cost-per-wear' | 'price';
 
 export interface GarmentQuery {
   /** Free text matched against name, colour and class name. */
@@ -76,6 +82,9 @@ export interface GarmentQuery {
   brand?: string | null;
   material?: string | null;
   season?: string | null;
+  size?: string | null;
+  /** When true, only garments that left the wardrobe; otherwise only the ones still owned. */
+  retired?: boolean;
   /** When true, only garments with no wear recorded. */
   neverWorn?: boolean;
   /** Local day 'YYYY-MM-DD'; only garments not worn on or after it (never worn counts). */

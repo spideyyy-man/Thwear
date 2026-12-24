@@ -16,6 +16,9 @@ import { numeric, radius, spacing, useTheme } from '../../src/theme';
 import { newId, nowIso } from '../../src/services/ids';
 import { ImageService } from '../../src/services/images';
 import { garmentLabel, laundryAgeDays } from '../../src/features/garments/display';
+import { launderWorn } from '../../src/features/garments/laundry';
+import type { GarmentAttributes } from '../../src/features/garments/repository';
+import { RETIRE_REASONS } from '../../src/features/garments/types';
 import { formatDay, toDateKey } from '../../src/features/planner/dates';
 import { garmentEditChanges, garmentEditForm, validateGarmentEdit, type GarmentEditForm } from '../../src/features/garments/edit';
 import { costPerWearCents, formatIsoDate, formatMoney } from '../../src/features/garments/money';
@@ -26,7 +29,8 @@ export default function GarmentDetailScreen() {
   const t = useTheme();
   const router = useRouter();
   const { id } = useLocalSearchParams<{ id: string }>();
-  const { db, garments } = useDb();
+  const { db, garments, planner, prefs } = useDb();
+  const [retiring, setRetiring] = useState(false);
   const undo = useUndo();
   // null = viewing. While editing it holds the unsaved values.
   const [form, setForm] = useState<GarmentEditForm | null>(null);
@@ -64,7 +68,7 @@ export default function GarmentDetailScreen() {
       </Screen>
     );
   }
-  const attrs = data.attrs as { brand?: string; material?: string; season?: string };
+  const attrs = data.attrs as GarmentAttributes;
   const set = (patch: Partial<GarmentEditForm>) => setForm((v) => (v ? { ...v, ...patch } : v));
 
   function save() {
@@ -107,10 +111,8 @@ export default function GarmentDetailScreen() {
 
   const replacePhoto = (source: 'library' | 'camera') =>
     run(async () => {
-      const permission =
-        source === 'camera' ? await ImagePicker.requestCameraPermissionsAsync() : await ImagePicker.requestMediaLibraryPermissionsAsync();
-      if (!permission.granted) {
-        Alert.alert('Permission needed', `Allow ${source === 'camera' ? 'camera' : 'photo'} access in Settings to change the photo.`);
+      if (source === 'camera' && !(await ImagePicker.requestCameraPermissionsAsync()).granted) {
+        Alert.alert('Permission needed', 'Allow camera access in Settings to change the photo.');
         return;
       }
       const options: ImagePicker.ImagePickerOptions = { quality: 0.9, mediaTypes: ['images'], allowsEditing: true };
@@ -150,6 +152,14 @@ export default function GarmentDetailScreen() {
     </View>
   );
 
+  const woreToday = () =>
+    void change(async () => {
+      const today = toDateKey(new Date());
+      await planner.addToDay(today, id, nowIso());
+      await launderWorn({ prefs, planner, garments }, today, today, nowIso(), [id]);
+      Alert.alert('Recorded', 'Added to today.');
+    });
+
   /** Create an editable copy of this garment and open it. Shares the photo; nothing is copied on disk. */
   const duplicate = () =>
     void run(async () => {
@@ -177,12 +187,14 @@ export default function GarmentDetailScreen() {
       : null;
     const details: [string, string | null | undefined][] = [
       ['Colour', g.color], ['Brand', attrs.brand], ['Material', attrs.material], ['Season', attrs.season],
+      ['Size', attrs.size], ['Pattern', attrs.pattern], ['Care', attrs.care], ['Bought at', attrs.store],
       ['Bought', formatIsoDate(g.purchase_date)],
       ['Price', formatMoney(g.purchase_price_cents, g.purchase_currency)],
       ['Worn', data.wears === 0 ? 'Never worn' : `${data.wears} time${data.wears === 1 ? '' : 's'}`],
       ['Last worn', formatIsoDate(data.lastWorn)],
       ['Cost per wear', perWear == null ? null : formatMoney(perWear, g.purchase_currency)],
       ['In laundry', laundryText],
+      ['Retired', g.retired_at ? `${g.retired_reason ?? 'Retired'} on ${new Date(g.retired_at).toLocaleDateString()}` : null],
       ['Notes', g.notes],
       ['Added', new Date(g.created_at).toLocaleDateString()],
       ['Updated', new Date(g.updated_at).toLocaleDateString()],
@@ -209,11 +221,15 @@ export default function GarmentDetailScreen() {
             </Pressable>
           </View>
           <Rule />
-          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm }}>
-            <Chip label="Available" selected={status === 'available'} onPress={() => setStatus('available')} />
-            <Chip label="In laundry" selected={status === 'laundry'} onPress={() => setStatus('laundry')} />
-            <Chip label="Unavailable" selected={status === 'unavailable'} onPress={() => setStatus('unavailable')} />
-          </View>
+          {g.retired_at ? (
+            <AppText variant="caption" color={t.muted}>No longer in your wardrobe. Its history is kept.</AppText>
+          ) : (
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm }}>
+              <Chip label="Available" selected={status === 'available'} onPress={() => setStatus('available')} />
+              <Chip label="In laundry" selected={status === 'laundry'} onPress={() => setStatus('laundry')} />
+              <Chip label="Unavailable" selected={status === 'unavailable'} onPress={() => setStatus('unavailable')} />
+            </View>
+          )}
         </View>
 
         <View>
@@ -229,8 +245,34 @@ export default function GarmentDetailScreen() {
         </View>
 
         <View style={{ gap: spacing.sm }}>
-          <Button title="Edit" onPress={() => setForm(initial)} />
+          {g.retired_at ? (
+            <Button title="Return to wardrobe" onPress={() => void change(() => garments.unretire(id, nowIso()))} disabled={busy} />
+          ) : (
+            <Button title="Wore it today" onPress={woreToday} disabled={busy} />
+          )}
+          <Button title="Edit" variant="secondary" onPress={() => setForm(initial)} />
           <Button title="Duplicate garment" variant="secondary" onPress={duplicate} disabled={busy} />
+          {g.retired_at ? null : retiring ? (
+            <View style={{ gap: spacing.sm }}>
+              <AppText variant="label" color={t.muted}>Why is it leaving?</AppText>
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm }}>
+                {RETIRE_REASONS.map((reason) => (
+                  <Chip
+                    key={reason}
+                    label={reason}
+                    selected={false}
+                    onPress={() => {
+                      setRetiring(false);
+                      void change(() => garments.retire(id, reason, nowIso()));
+                    }}
+                  />
+                ))}
+                <Chip label="Keep it" selected={false} onPress={() => setRetiring(false)} />
+              </View>
+            </View>
+          ) : (
+            <Button title="Retire (sold or donated)" variant="ghost" onPress={() => setRetiring(true)} disabled={busy} />
+          )}
           <Button title="Delete garment" variant="ghost" onPress={remove} disabled={busy} />
         </View>
       </Screen>
@@ -292,20 +334,23 @@ export default function GarmentDetailScreen() {
             <Suggestions value={form.material} options={data.materials} onPick={(material) => set({ material })} />
           </Field>
           <Field label="Season"><TextField label="Season" value={form.season} onChangeText={(season) => set({ season })} placeholder="Optional" /></Field>
+          <Field label="Size"><TextField label="Size" value={form.size} onChangeText={(size) => set({ size })} placeholder="e.g. M or 32" /></Field>
+          <Field label="Pattern"><TextField label="Pattern" value={form.pattern} onChangeText={(pattern) => set({ pattern })} placeholder="e.g. Striped" /></Field>
+          <Field label="Care"><TextField label="Care" value={form.care} onChangeText={(care) => set({ care })} placeholder="e.g. Cold wash, do not tumble dry" /></Field>
         </>,
       )}
 
       {section(
         'Purchase',
         <>
+          <Field label="Bought at"><TextField label="Bought at" value={form.store} onChangeText={(store) => set({ store })} placeholder="Shop or website" /></Field>
           <Field label="Purchase date">
             <TextField
               label="Purchase date"
               value={form.purchaseDate}
               onChangeText={(purchaseDate) => set({ purchaseDate })}
               placeholder="YYYY-MM-DD"
-              keyboardType="numbers-and-punctuation"
-              autoCapitalize="none"
+              date
             />
           </Field>
           <View style={{ flexDirection: 'row', gap: spacing.sm }}>

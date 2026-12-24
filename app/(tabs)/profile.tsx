@@ -11,6 +11,7 @@ import { exportCsv, type ExportKind } from '../../src/features/export/device';
 import { backupStatus } from '../../src/features/backup/reminder';
 import { PasswordModal } from '../../src/components/PasswordModal';
 import { useUndo } from '../../src/components/Undo';
+import { AUTO_LAUNDRY } from '../../src/features/garments/laundry';
 import { clearUserData } from '../../src/features/backup/backup';
 import { ImageService } from '../../src/services/images';
 
@@ -35,10 +36,11 @@ export default function ProfileScreen() {
   const version = (Constants.expoConfig?.version as string | undefined) ?? '1.0.0';
 
   const fetcher = useCallback(async () => {
-    const [lastBackup, appearance, pref, imported, owned, g, i, o, schema] = await Promise.all([
+    const [lastBackup, appearance, pref, laundry, imported, owned, g, i, o, schema] = await Promise.all([
       prefs.get('last_backup_at'),
       prefs.get('appearance'),
       prefs.get('confirm_imports'),
+      prefs.get(AUTO_LAUNDRY),
       ingestion.totalOriginalBytes(),
       garments.totalOwnedImageBytes(),
       garments.count(),
@@ -46,7 +48,7 @@ export default function ProfileScreen() {
       outfits.count(),
       db.getFirstAsync<{ user_version: number }>('PRAGMA user_version'),
     ]);
-    return { lastBackup, appearance: appearance ?? 'system', confirmImports: pref !== 'false', imported, owned, garments: g, photos: i, outfits: o, schema: schema?.user_version ?? 0 };
+    return { lastBackup, appearance: appearance ?? 'system', confirmImports: pref !== 'false', autoLaundry: laundry === 'true', imported, owned, garments: g, photos: i, outfits: o, schema: schema?.user_version ?? 0 };
   }, [db, prefs, garments, ingestion, outfits]);
   const { data, error, reload } = useLoad(fetcher);
 
@@ -234,6 +236,21 @@ export default function ProfileScreen() {
             value={data.confirmImports}
             onValueChange={(v) => void run(async () => {
               await prefs.set('confirm_imports', String(v));
+              reload();
+            }, 'Could not save the preference')}
+            trackColor={{ true: t.accent, false: t.border }}
+          />
+        </View>
+        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: spacing.md }}>
+          <View style={{ flex: 1, paddingRight: spacing.md }}>
+            <AppText variant="body">Worn clothes go to laundry</AppText>
+            <AppText variant="caption" color={t.muted}>When you record today’s wear.</AppText>
+          </View>
+          <Switch
+            accessibilityLabel="Worn clothes go to laundry"
+            value={data.autoLaundry}
+            onValueChange={(v) => void run(async () => {
+              await prefs.set(AUTO_LAUNDRY, String(v));
               reload();
             }, 'Could not save the preference')}
             trackColor={{ true: t.accent, false: t.border }}

@@ -25,6 +25,12 @@ export interface GarmentExportRow {
   inLaundry: boolean;
   notes: string | null;
   createdAt: string;
+  size?: string | null;
+  store?: string | null;
+  care?: string | null;
+  pattern?: string | null;
+  /** Why it left the wardrobe; empty while owned. */
+  retired?: string | null;
 }
 
 export interface WearExportRow {
@@ -54,6 +60,11 @@ export const GARMENT_HEADER = [
   'in_laundry',
   'notes',
   'created_at',
+  'size',
+  'store',
+  'care',
+  'pattern',
+  'retired',
 ] as const;
 
 export const WEAR_HEADER = ['date', 'outfit', 'garments', 'note'] as const;
@@ -89,6 +100,11 @@ export function garmentsCsv(rows: readonly GarmentExportRow[]): string {
       yesNo(g.inLaundry),
       g.notes,
       g.createdAt,
+      g.size ?? null,
+      g.store ?? null,
+      g.care ?? null,
+      g.pattern ?? null,
+      g.retired ?? null,
     ]),
   );
 }

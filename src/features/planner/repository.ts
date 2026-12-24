@@ -1,6 +1,7 @@
 import type { SQLiteDB } from '../../db/port';
 import { newId } from '../../services/ids';
 import { garmentLabel } from '../garments/display';
+import { addDays } from './dates';
 import type { Garment } from '../garments/types';
 
 export interface Plan {
@@ -138,6 +139,68 @@ export class PlannerRepository {
         await this.db.runAsync('INSERT INTO wear_log_garments (wear_id, garment_id) VALUES (?, ?)', [id, gid]);
       }
     });
+  }
+
+  /**
+   * Add one garment to a day's record without touching what is already there: unlike the methods
+   * above this only ever adds, so it needs no conflict prompt.
+   */
+  async addToDay(date: string, garmentId: string, createdAt: string): Promise<void> {
+    const day = await this.db.getFirstAsync<{ id: string; outfit_id: string | null }>(
+      'SELECT id, outfit_id FROM wear_log WHERE date = ?',
+      [date],
+    );
+    if (!day) return this.markWornGarments(date, [garmentId], null, createdAt);
+    await this.db.withTransactionAsync(async () => {
+      await this.db.runAsync('INSERT OR IGNORE INTO wear_log_garments (wear_id, garment_id) VALUES (?, ?)', [day.id, garmentId]);
+      // A day logged as loose clothes is named after them, so the name has to follow.
+      if (day.outfit_id !== null) return;
+      const worn = await this.db.getAllAsync<Pick<Garment, 'id' | 'name' | 'color' | 'class_id'>>(
+        `SELECT g.id, g.name, g.color, g.class_id FROM wear_log_garments w JOIN garments g ON g.id = w.garment_id
+          WHERE w.wear_id = ? ORDER BY w.rowid`,
+        [day.id],
+      );
+      await this.db.runAsync('UPDATE wear_log SET outfit_name = ? WHERE id = ?', [adHocWearName(worn), day.id]);
+    });
+  }
+
+  /** The last day each garment was worn; garments never worn are absent. */
+  async lastWornByGarment(): Promise<Map<string, string>> {
+    const rows = await this.db.getAllAsync<{ garment_id: string; d: string }>(
+      'SELECT g.garment_id, MAX(w.date) AS d FROM wear_log_garments g JOIN wear_log w ON w.id = g.wear_id GROUP BY g.garment_id',
+    );
+    return new Map(rows.map((r) => [r.garment_id, r.d]));
+  }
+
+  /** The clothes recorded on a day. */
+  async wornGarmentIds(date: string): Promise<string[]> {
+    const rows = await this.db.getAllAsync<{ garment_id: string }>(
+      'SELECT g.garment_id FROM wear_log_garments g JOIN wear_log w ON w.id = g.wear_id WHERE w.date = ?',
+      [date],
+    );
+    return rows.map((r) => r.garment_id);
+  }
+
+  /** Repeat the week starting `from` onto the week starting `to`. Days already planned are kept. */
+  async copyWeek(from: string, to: string, createdAt: string): Promise<number> {
+    let added = 0;
+    await this.db.withTransactionAsync(async () => {
+      for (const plan of await this.plansBetween(from, addDays(from, 6))) {
+        const offset = [0, 1, 2, 3, 4, 5, 6].find((i) => addDays(from, i) === plan.date)!;
+        const r = await this.db.runAsync('INSERT OR IGNORE INTO outfit_plans (date, outfit_id, created_at) VALUES (?, ?, ?)', [
+          addDays(to, offset),
+          plan.outfit_id,
+          createdAt,
+        ]);
+        added += r.changes;
+      }
+    });
+    return added;
+  }
+
+  /** Remove the plans between two days. The wear log is untouched. */
+  async clearPlans(from: string, to: string): Promise<void> {
+    await this.db.runAsync('DELETE FROM outfit_plans WHERE date BETWEEN ? AND ?', [from, to]);
   }
 
   async unmarkWorn(date: string): Promise<void> {

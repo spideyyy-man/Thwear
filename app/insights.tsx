@@ -1,5 +1,5 @@
 import React, { useCallback } from 'react';
-import { Pressable, View } from 'react-native';
+import { Pressable, Share, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useDb } from '../src/providers/DatabaseProvider';
 import { AppText, Button, Card, EmptyState, LoadingView, Rule, Screen, SectionHeader, StatTile } from '../src/components/ui';
@@ -79,6 +79,12 @@ export default function InsightsScreen() {
     );
   };
 
+  // Counts only: no prices, names or photos leave the app unless the person shares them elsewhere.
+  const share = () =>
+    void Share.share({
+      message: `My wardrobe: ${stats.garments} garments, ${stats.outfits} outfits, ${stats.wornRecently} pieces worn in the last 90 days, ${stats.neverWorn} never worn.`,
+    }).catch(() => {});
+
   const noWear = 'Mark an outfit as worn on the Plan tab to see this.';
   return (
     <Screen scroll>
@@ -92,6 +98,11 @@ export default function InsightsScreen() {
       <View style={{ flexDirection: 'row', gap: spacing.md }}>
         <StatTile value={stats.outfits} label="Outfits" />
         <StatTile value={stats.daysWorn} label="Days recorded" />
+      </View>
+      <View style={{ flexDirection: 'row', gap: spacing.md }}>
+        <StatTile value={`${Math.round((stats.wornRecently / stats.garments) * 100)}%`} label="Worn in 90 days" />
+        <StatTile value={stats.streak} label="Day streak" />
+        <StatTile value={stats.daysThisMonth} label="This month" />
       </View>
       {list('Most worn', stats.mostWorn, noWear)}
       {list('Least worn', stats.leastWorn, noWear)}
@@ -140,6 +151,18 @@ export default function InsightsScreen() {
           ))}
         </Card>
       ) : null}
+      {stats.spendByYear.length > 0 ? (
+        <Card style={{ paddingVertical: spacing.lg }}>
+          <SectionHeader title="Spent by year" />
+          <Rule style={{ marginTop: spacing.sm }} />
+          {stats.spendByYear.map((s) => (
+            <View key={`${s.year}-${s.currency}`} style={{ flexDirection: 'row', justifyContent: 'space-between', gap: spacing.md, marginTop: spacing.md }}>
+              <AppText variant="body">{s.year}</AppText>
+              <AppText variant="label" style={numeric}>{formatMoney(s.cents, s.currency || null)}</AppText>
+            </View>
+          ))}
+        </Card>
+      ) : null}
       <Card style={{ paddingVertical: spacing.lg }}>
         <SectionHeader title="Recently worn" />
         <Rule style={{ marginTop: spacing.sm }} />
@@ -153,6 +176,8 @@ export default function InsightsScreen() {
       </Card>
       {bars('Categories', categories.map((c) => ({ label: prettyName(c.parent_category ?? 'uncategorised'), n: c.n })))}
       {bars('Colours', stats.colors.map((c) => ({ label: c.color, n: c.n })))}
+      {stats.brands.length > 0 ? bars('Brands', stats.brands.map((b) => ({ label: b.brand, n: b.n }))) : null}
+      <Button title="Share summary" variant="secondary" onPress={share} />
     </Screen>
   );
 }

@@ -62,7 +62,7 @@ export default function PackingListsScreen() {
                     <View style={{ flex: 1, gap: spacing.xxs }}>
                       <AppText variant="label" numberOfLines={2}>{list.name}</AppText>
                       <AppText variant="caption" color={t.muted} numberOfLines={1}>
-                        {dates ? `${dates} Â· ` : ''}
+                        {dates ? `${dates} · ` : ''}
                         {packedLabel(list.packed_count, list.item_count)}
                       </AppText>
                     </View>

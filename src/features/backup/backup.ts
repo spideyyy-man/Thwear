@@ -13,7 +13,7 @@ const SCHEMA = Math.max(...MIGRATIONS.map((m) => m.version));
 export const BACKUP_TABLES = [
   'ingestion_records', 'garments', 'garment_attributes', 'image_metadata', 'outfits',
   'outfit_garments', 'outfit_plans', 'wear_log', 'wear_log_garments', 'collections', 'collection_outfits',
-  'packing_lists', 'packing_list_items',
+  'packing_lists', 'packing_list_items', 'wishlist',
   'preferences',
 ] as const;
 type Table = (typeof BACKUP_TABLES)[number];
@@ -23,6 +23,7 @@ const SINCE: Partial<Record<Table, number>> = {
   collection_outfits: 8,
   packing_lists: 13,
   packing_list_items: 13,
+  wishlist: 14,
 };
 type Row = Record<string, SqlParam>;
 type Data = Record<Table, Row[]>;
@@ -278,6 +279,7 @@ export async function mergeBackup(
       for (const row of data.packing_list_items) {
         if (newPackingLists.has(row.list_id!) && (await has('garments', 'id', row.garment_id!))) await insert('packing_list_items', row);
       }
+      for (const row of data.wishlist) await insert('wishlist', row);
       for (const row of data.preferences) await insert('preferences', row);
     });
   } catch (e) {

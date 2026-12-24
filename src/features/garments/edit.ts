@@ -26,6 +26,10 @@ export interface GarmentEditForm {
   brand: string;
   material: string;
   season: string;
+  size: string;
+  pattern: string;
+  store: string;
+  care: string;
   /** 'YYYY-MM-DD' or '' when unset. */
   purchaseDate: string;
   /** Typed as text ("49.99") so a partially-typed value is never lost. */
@@ -51,6 +55,10 @@ export function garmentEditForm(g: Garment, attrs: GarmentAttributes): GarmentEd
     brand: attrs.brand ?? '',
     material: attrs.material ?? '',
     season: attrs.season ?? '',
+    size: attrs.size ?? '',
+    pattern: attrs.pattern ?? '',
+    store: attrs.store ?? '',
+    care: attrs.care ?? '',
     purchaseDate: g.purchase_date ?? '',
     purchasePrice: centsToPriceText(g.purchase_price_cents),
     currency: g.purchase_currency ?? '',
@@ -70,6 +78,10 @@ export function garmentEditChanges(initial: GarmentEditForm, edited: GarmentEdit
   if (edited.brand !== initial.brand) attrs.brand = edited.brand.trim();
   if (edited.material !== initial.material) attrs.material = edited.material.trim();
   if (edited.season !== initial.season) attrs.season = edited.season.trim();
+  if (edited.size !== initial.size) attrs.size = edited.size.trim();
+  if (edited.pattern !== initial.pattern) attrs.pattern = edited.pattern.trim();
+  if (edited.store !== initial.store) attrs.store = edited.store.trim();
+  if (edited.care !== initial.care) attrs.care = edited.care.trim();
 
   if (edited.purchaseDate !== initial.purchaseDate) {
     const day = edited.purchaseDate.trim();

@@ -24,7 +24,7 @@ import { packedLabel, packingDates, tripDays } from '../../src/features/packing/
 import { validatePackingList } from '../../src/features/packing/validation';
 import { snapshotPackingList } from '../../src/features/undo/snapshot';
 import { classById, prettyName } from '../../src/taxonomy/taxonomy';
-import { nowIso } from '../../src/services/ids';
+import { newId, nowIso } from '../../src/services/ids';
 
 /** One line of a packing list: tick it, look at it, or take it off the list. */
 function PackingRow({
@@ -197,6 +197,13 @@ export default function PackingListScreen() {
       }, 'Could not remove it'),
     );
 
+  const duplicate = () =>
+    void run(async () => {
+      const copy = newId();
+      await packing.duplicate(id, copy, nowIso());
+      router.replace(`/packing/${copy}`);
+    }, 'Could not duplicate the list');
+
   const removeList = () =>
     confirmDestructive('Delete list', `Delete ${list.name}? The clothes stay in your closet.`, 'Delete', () =>
       void run(async () => {
@@ -233,7 +240,7 @@ export default function PackingListScreen() {
             <ScreenHeader
               rule
               title={list.name}
-              subtitle={[dates, days ? `${days} ${days === 1 ? 'day' : 'days'}` : null].filter(Boolean).join(' Â· ') || 'No dates set'}
+              subtitle={[dates, days ? `${days} ${days === 1 ? 'day' : 'days'}` : null].filter(Boolean).join(' · ') || 'No dates set'}
               action={<Button title="Edit" variant="ghost" onPress={startEdit} />}
             />
 
@@ -270,7 +277,7 @@ export default function PackingListScreen() {
                     const cls = prettyName(classById(item.class_id ?? -1)?.name ?? '');
                     const subtitle = [item.color, cls, item.in_laundry ? 'In the wash' : item.available ? null : 'Unavailable']
                       .filter(Boolean)
-                      .join(' Â· ');
+                      .join(' · ');
                     return (
                       <React.Fragment key={item.garment_id}>
                         {i > 0 ? <Rule /> : null}
@@ -294,6 +301,7 @@ export default function PackingListScreen() {
             <View style={{ gap: spacing.sm, paddingTop: spacing.md }}>
               <SectionHeader title="List" />
               <Rule />
+              <Button title="Duplicate list" variant="secondary" onPress={duplicate} disabled={busy} />
               <Button title="Delete this list" variant="danger" onPress={removeList} />
             </View>
           </>

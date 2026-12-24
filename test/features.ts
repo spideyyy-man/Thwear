@@ -24,6 +24,12 @@ import { CollectionRepository } from '../src/features/collections/repository';
 import { snapshotGarments, snapshotOutfit, snapshotPackingList } from '../src/features/undo/snapshot';
 import { PackingRepository } from '../src/features/packing/repository';
 import { arrangeLook } from '../src/features/outfits/look';
+import { formatDateInput } from '../src/features/garments/money';
+import { launderWorn } from '../src/features/garments/laundry';
+import { shuffleOutfit } from '../src/features/outfits/shuffle';
+import { WishlistRepository } from '../src/features/wishlist/repository';
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const { addReleaseSigning } = require('../plugins/withReleaseSigning');
 
 let passed = 0;
 async function check(name: string, fn: () => Promise<void> | void) {
@@ -316,7 +322,7 @@ async function main() {
     assert.equal((await c.garments.query({ color: 'Navy', brand: 'uniqlo', material: 'cotton', season: 'Summer' })).length, 1);
     assert.equal((await c.garments.query({ material: 'cotton', season: 'Winter' })).length, 0);
     assert.deepEqual(await c.garments.filterOptions(), {
-      colors: ['Navy'], brands: ['Uniqlo'], materials: ['Cotton'], seasons: ['Summer'],
+      colors: ['Navy'], brands: ['Uniqlo'], materials: ['Cotton'], seasons: ['Summer'], sizes: [],
     });
   });
 
@@ -731,6 +737,166 @@ async function main() {
     assert.deepEqual(ids([6, 2, 1, 3, 7]), [[3, 1, 2], [6, 7], 0]);
     assert.deepEqual(ids([6, 7]), [[6, 7], [], 0]);
     assert.deepEqual(ids([1, 1, 1, 1, 1, 7, 7, 7, 7]), [[1, 1, 1, 1], [7, 7, 7], 2]);
+  });
+
+  await check('dates typed on a number pad get their dashes, and deleting still works', () => {
+    assert.equal(formatDateInput('20260107'), '2026-01-07');
+    assert.equal(formatDateInput('2026-01-07'), '2026-01-07');
+    assert.equal(formatDateInput('2026-01-0'), '2026-01-0');
+    assert.equal(formatDateInput('2026-'), '2026');
+  });
+
+  await check('release signing: applied to the release build only, loudly refused if the file changes shape', () => {
+    const gradle = [
+      '    signingConfigs {', '        debug {', '        }', '    }', '    buildTypes {',
+      '        debug {', '            signingConfig signingConfigs.debug', '        }',
+      '        release {', '            signingConfig signingConfigs.debug', '        }', '    }',
+    ].join('\n');
+    const out: string = addReleaseSigning(gradle);
+    assert.match(out, /storeFile file\(findProperty\('THWEAR_STORE_FILE'\)\)/);
+    assert.match(out, /release \{\n\s*signingConfig findProperty\('THWEAR_STORE_FILE'\) \? signingConfigs\.release/);
+    assert.match(out.slice(out.indexOf('buildTypes')), /debug \{\n\s*signingConfig signingConfigs\.debug/);
+    assert.throws(() => addReleaseSigning('android {}'));
+  });
+
+  const mk = (c: Ctx, id: string, class_id: number, created = NOW) =>
+    c.garments.create({ id, class_id, name: id, color: 'Navy', created_at: created, updated_at: created });
+
+  await check('retiring hides a garment everywhere it is counted, keeps its history, and can be undone', async () => {
+    const c = await freshDb();
+    await mk(c, 'top', 101);
+    await mk(c, 'jeans', 201);
+    await c.garments.setAttributes('top', { brand: 'Acme', size: 'M', pattern: 'Striped' });
+    await c.planner.addToDay('2026-03-01', 'top', NOW);
+    assert.equal((await c.garments.query({ size: 'm' })).length, 1);
+    assert.equal((await c.garments.query({ search: 'strip' })).length, 1);
+
+    await c.garments.retire('top', 'Sold', NOW);
+    assert.equal(await c.garments.count(), 1);
+    assert.deepEqual((await c.garments.list()).map((g) => g.id), ['jeans']);
+    assert.deepEqual((await c.garments.query()).map((g) => g.id), ['jeans']);
+    assert.deepEqual((await c.garments.query({ retired: true })).map((g) => g.id), ['top']);
+    assert.equal((await c.garments.similar(101, 'navy')).length, 0);
+    assert.equal((await c.garments.search('top')).length, 0);
+    assert.equal((await c.garments.countByMacro()).reduce((n, m) => n + m.n, 0), 1);
+    assert.deepEqual((await c.garments.filterOptions()).brands, []);
+    const stats = await loadInsights(c.db, 5, '2026-03-02');
+    assert.equal(stats.garments, 1);
+    assert.equal(stats.mostWorn.length, 0);
+    assert.deepEqual(await c.planner.wornGarmentIds('2026-03-01'), ['top']);
+
+    await c.garments.unretire('top', NOW);
+    assert.equal(await c.garments.count(), 2);
+    assert.deepEqual((await c.garments.similar(101, ' NAVY ')).map((g) => g.id), ['top']);
+  });
+
+  await check('adding to a day only ever appends, and auto-laundry is opt-in and only for today', async () => {
+    const c = await freshDb();
+    await mk(c, 'a', 101);
+    await mk(c, 'b', 201);
+    await c.planner.addToDay('2026-03-01', 'a', NOW);
+    await c.planner.addToDay('2026-03-01', 'b', NOW);
+    await c.planner.addToDay('2026-03-01', 'b', NOW);
+    assert.deepEqual((await c.planner.wornGarmentIds('2026-03-01')).sort(), ['a', 'b']);
+    assert.equal((await c.planner.wornBetween('2026-03-01', '2026-03-01'))[0]!.outfit_name, 'a + 1 more');
+    // Recording the same outfit again keeps the pieces added on top of it.
+    await c.outfits.create({ id: 'o', name: 'o', notes: null, occasion: null, created_at: NOW, updated_at: NOW }, ['a', 'b']);
+    await mk(c, 'jacket', 301);
+    await c.planner.markWorn('2026-02-01', 'o', null, NOW);
+    await c.planner.addToDay('2026-02-01', 'jacket', NOW);
+    await c.planner.markWorn('2026-02-01', 'o', null, NOW, { replace: false });
+    assert.equal((await c.planner.wornGarmentIds('2026-02-01')).length, 3);
+    await launderWorn(c, '2026-03-01', '2026-03-01', NOW);
+    assert.equal((await c.garments.query({ laundryOnly: true })).length, 0);
+    await c.prefs.set('auto_laundry', 'true');
+    await launderWorn(c, '2026-03-01', '2026-03-02', NOW);
+    assert.equal((await c.garments.query({ laundryOnly: true })).length, 0);
+    await launderWorn(c, '2026-03-01', '2026-03-01', NOW, ['a']);
+    assert.deepEqual((await c.garments.query({ laundryOnly: true })).map((g) => g.id), ['a']);
+  });
+
+  await check('copying a week keeps days already planned; clearing leaves the wear record', async () => {
+    const c = await freshDb();
+    await mk(c, 'a', 101);
+    await mk(c, 'b', 201);
+    for (const id of ['o1', 'o2']) await c.outfits.create({ id, name: id, notes: null, occasion: null, created_at: NOW, updated_at: NOW }, ['a', 'b']);
+    await c.planner.setPlan('2026-03-02', 'o1', NOW);
+    await c.planner.setPlan('2026-03-04', 'o1', NOW);
+    await c.planner.setPlan('2026-03-11', 'o2', NOW);
+    assert.equal(await c.planner.copyWeek('2026-03-02', '2026-03-09', NOW), 1);
+    const week = await c.planner.plansBetween('2026-03-09', '2026-03-15');
+    assert.deepEqual(week.map((p) => [p.date, p.outfit_id]), [['2026-03-09', 'o1'], ['2026-03-11', 'o2']]);
+    await c.planner.markWorn('2026-03-09', 'o1', null, NOW);
+    await c.planner.clearPlans('2026-03-09', '2026-03-15');
+    assert.equal((await c.planner.plansBetween('2026-03-09', '2026-03-15')).length, 0);
+    assert.equal((await c.planner.wornGarmentIds('2026-03-09')).length, 2);
+  });
+
+  await check('insights: 90-day use, streak, month, spend by year and brands', async () => {
+    const c = await freshDb();
+    await mk(c, 'a', 101);
+    await mk(c, 'b', 201);
+    await c.garments.update('a', { purchase_date: '2025-05-01', purchase_price_cents: 1000, purchase_currency: 'USD' }, NOW);
+    await c.garments.update('b', { purchase_date: '2025-09-01', purchase_price_cents: 500, purchase_currency: 'INR' }, NOW);
+    await c.garments.setAttributes('a', { brand: 'Acme' });
+    await c.garments.setAttributes('b', { brand: 'acme' });
+    for (const d of ['2025-10-01', '2026-03-08', '2026-03-09']) await c.planner.addToDay(d, 'a', NOW);
+    const s = await loadInsights(c.db, 5, '2026-03-10');
+    assert.deepEqual([s.wornRecently, s.streak, s.daysThisMonth], [1, 2, 2]);
+    assert.equal((await loadInsights(c.db, 5, '2026-03-12')).streak, 0);
+    assert.deepEqual(s.spendByYear.map((y) => [y.year, y.currency, y.cents]), [['2025', 'USD', 1000], ['2025', 'INR', 500]]);
+    assert.deepEqual(s.brands.map((x) => x.n), [2]);
+  });
+
+  await check('unworn: never-worn first, then longest ago; recent additions and recent wears are left out', async () => {
+    const c = await freshDb();
+    await mk(c, 'never', 101);
+    await mk(c, 'old', 201);
+    await mk(c, 'fresh', 101);
+    await mk(c, 'brandnew', 101, '2026-03-01T00:00:00.000Z');
+    await c.planner.addToDay('2025-01-01', 'old', NOW);
+    await c.planner.addToDay('2026-03-01', 'fresh', NOW);
+    assert.deepEqual((await c.garments.unworn('2026-02-01', '2026-01-01')).map((g) => g.id), ['never', 'old']);
+    assert.equal((await c.planner.lastWornByGarment()).get('fresh'), '2026-03-01');
+  });
+
+  await check('shuffle: a top with a bottom or one piece, shoes and layer when present, nothing otherwise', () => {
+    const item = (id: string, macro: number, lastWorn: string | null = null) => ({ id, macro, lastWorn });
+    const zero = () => 0;
+    assert.deepEqual(shuffleOutfit([], zero), []);
+    assert.deepEqual(shuffleOutfit([item('t', 1), item('s', 6)], zero), []);
+    assert.deepEqual(shuffleOutfit([item('t', 1), item('b', 2), item('o', 3), item('s', 6)], zero).map((x) => x.id), ['t', 'b', 's']);
+    assert.deepEqual(shuffleOutfit([item('t', 1), item('b', 2), item('o', 3)], zero, true).map((x) => x.id), ['t', 'b', 'o']);
+    assert.deepEqual(shuffleOutfit([item('d', 4)], zero).map((x) => x.id), ['d']);
+    // Of the two random draws, the one worn longest ago wins.
+    const rolls = [0.99, 0, 0.99];
+    const look = shuffleOutfit([item('worn', 1, '2026-03-01'), item('rest', 1), item('b', 2)], () => rolls.shift() ?? 0);
+    assert.equal(look[0]!.id, 'rest');
+  });
+
+  await check('wishlist and retirement survive backup and merge; duplicated packing lists start unticked', async () => {
+    const c = await freshDb();
+    const wishes = new WishlistRepository(c.db);
+    await mk(c, 'a', 101);
+    await c.garments.retire('a', 'Donated', NOW);
+    await wishes.add({ id: 'w', name: ' Linen shirt ', class_id: 101, color: 'White', price_cents: 3000, currency: 'USD', note: null, created_at: NOW });
+    await assert.rejects(wishes.add({ id: 'x', name: ' ', class_id: null, color: null, price_cents: null, currency: null, note: null, created_at: NOW }));
+    assert.equal((await wishes.get('w'))?.name, 'Linen shirt');
+    assert.ok((BACKUP_TABLES as readonly string[]).includes('wishlist'));
+
+    await mk(c, 'b', 201);
+    const packing = new PackingRepository(c.db);
+    await packing.create('p', { name: 'Goa', start_date: '2026-04-01', end_date: '', note: 'beach' }, NOW);
+    await packing.add('p', ['b'], NOW);
+    await packing.setPacked('p', 'b', true);
+    await packing.duplicate('p', 'p2', NOW);
+    const copy = (await packing.get('p2'))!;
+    assert.deepEqual([copy.list.name, copy.list.start_date, copy.items.length, !!copy.items[0]!.packed], ['Goa (copy)', null, 1, false]);
+    // The retired piece cannot be packed, and a piece retired later leaves the list's counts.
+    assert.equal(await packing.add('p', ['a'], NOW), 0);
+    await c.garments.retire('b', 'Sold', NOW);
+    const after = (await packing.get('p'))!;
+    assert.deepEqual([after.items.length, after.list.item_count, after.list.packed_count], [0, 0, 0]);
   });
 
   console.log(`\nFEATURE CHECKS PASSED: ${passed}`);

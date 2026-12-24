@@ -60,7 +60,7 @@ export function PackingForm({
               value={value.start_date}
               onChangeText={(start_date) => set({ start_date })}
               placeholder="YYYY-MM-DD"
-              keyboardType="numbers-and-punctuation"
+              date
             />
           </View>
           <View style={{ flex: 1, gap: spacing.xs }}>
@@ -69,7 +69,7 @@ export function PackingForm({
               value={value.end_date}
               onChangeText={(end_date) => set({ end_date })}
               placeholder="YYYY-MM-DD"
-              keyboardType="numbers-and-punctuation"
+              date
             />
           </View>
         </View>

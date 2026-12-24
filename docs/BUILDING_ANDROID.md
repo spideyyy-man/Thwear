@@ -98,9 +98,25 @@ cd android
 
 Output: `android/app/build/outputs/apk/release/app-release.apk`
 
-Expo's generated `android/app/build.gradle` signs the release build with the bundled debug keystore, so
-the APK installs on any device without a signing setup. That also means it is **not** suitable for the
-Play Store: a store build needs a real upload keystore and an AAB (`bundleRelease`).
+`plugins/withReleaseSigning.js` signs release builds with your own key when these four lines are in
+`%USERPROFILE%\.gradle\gradle.properties` (outside the repo, never commit them):
+
+```properties
+THWEAR_STORE_FILE=C:/Users/<you>/thwear-signing/thwear-release.keystore
+THWEAR_STORE_PASSWORD=...
+THWEAR_KEY_ALIAS=...
+THWEAR_KEY_PASSWORD=...
+```
+
+Without them the release build is signed with the **public debug key**: fine for your own testing, never
+for distribution. Check any APK before publishing; the certificate must not read `CN=Android Debug`:
+
+```bash
+apksigner verify --print-certs app-release.apk
+```
+
+The published 1.0.0 APK is debug-signed. Android will not install a differently signed update over it,
+so anyone on 1.0.0 must **back up in Profile, uninstall, install the new build, then restore**.
 
 Install over USB with debugging enabled:
 
@@ -124,8 +140,7 @@ cd android
 # android/app/build/outputs/bundle/release/app-release.aab
 ```
 
-The same debug-keystore caveat applies until a real signing config is added to
-`android/app/build.gradle` (or, preferably, to `app.json` via `expo-build-properties`).
+The same signing properties apply.
 
 ## Notes
 

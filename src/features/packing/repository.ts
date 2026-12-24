@@ -21,8 +21,10 @@ export interface PackingItem {
 
 const LIST_COLUMNS = `
   SELECT pl.id, pl.name, pl.start_date, pl.end_date, pl.note, pl.created_at,
-         (SELECT COUNT(*) FROM packing_list_items i WHERE i.list_id = pl.id) AS item_count,
-         (SELECT COUNT(*) FROM packing_list_items i WHERE i.list_id = pl.id AND i.packed = 1) AS packed_count
+         (SELECT COUNT(*) FROM packing_list_items i JOIN garments g ON g.id = i.garment_id
+           WHERE i.list_id = pl.id AND g.retired_at IS NULL) AS item_count,
+         (SELECT COUNT(*) FROM packing_list_items i JOIN garments g ON g.id = i.garment_id
+           WHERE i.list_id = pl.id AND i.packed = 1 AND g.retired_at IS NULL) AS packed_count
     FROM packing_lists pl`;
 
 interface ItemRow {
@@ -56,7 +58,7 @@ export class PackingRepository {
       `SELECT i.garment_id, i.packed, g.name, g.color, g.class_id, g.image_path, g.available, g.in_laundry
          FROM packing_list_items i
          JOIN garments g ON g.id = i.garment_id
-        WHERE i.list_id = ?
+        WHERE i.list_id = ? AND g.retired_at IS NULL
         ORDER BY g.class_id IS NULL, g.class_id, g.name COLLATE NOCASE, g.id`,
       [id],
     );
@@ -103,15 +105,37 @@ export class PackingRepository {
     await this.db.runAsync('DELETE FROM packing_lists WHERE id = ?', [id]);
   }
 
+  /** A new list with the same clothes and note, nothing ticked and no dates: reuse for the next trip. */
+  async duplicate(id: string, newListId: string, createdAt: string): Promise<void> {
+    await this.db.withTransactionAsync(async () => {
+      const r = await this.db.runAsync(
+        `INSERT INTO packing_lists (id, name, note, created_at)
+         SELECT ?, name || ' (copy)', note, ? FROM packing_lists WHERE id = ?`,
+        [newListId, createdAt, id],
+      );
+      if (r.changes === 0) throw new Error('That list no longer exists.');
+      await this.db.runAsync(
+        `INSERT INTO packing_list_items (list_id, garment_id, packed, created_at)
+         SELECT ?, garment_id, 0, ? FROM packing_list_items WHERE list_id = ?`,
+        [newListId, createdAt, id],
+      );
+    });
+  }
+
   /** Adds the garments that are not already on the list; returns how many were added. */
   async add(listId: string, garmentIds: string[], createdAt: string): Promise<number> {
     const ids = [...new Set(garmentIds)];
     if (ids.length === 0) return 0;
     const marks = ids.map(() => '?').join(', ');
-    const found = await this.db.getAllAsync<{ id: string }>(`SELECT id FROM garments WHERE id IN (${marks})`, ids);
+    const found = await this.db.getAllAsync<{ id: string; retired_at: string | null }>(
+      `SELECT id, retired_at FROM garments WHERE id IN (${marks})`,
+      ids,
+    );
     if (found.length !== ids.length) throw new Error('A garment is no longer in your closet.');
     let added = 0;
+    const retired = new Set(found.filter((g) => g.retired_at !== null).map((g) => g.id));
     for (const garmentId of ids) {
+      if (retired.has(garmentId)) continue;
       const result = await this.db.runAsync(
         'INSERT OR IGNORE INTO packing_list_items (list_id, garment_id, packed, created_at) VALUES (?, ?, 0, ?)',
         [listId, garmentId, createdAt],

@@ -1,5 +1,5 @@
 import React, { useCallback, useState } from 'react';
-import { FlatList, Modal, Pressable, View } from 'react-native';
+import { Alert, FlatList, Modal, Pressable, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -13,11 +13,12 @@ import { numeric, radius, spacing, useTheme } from '../../src/theme';
 import { addDays, formatDay, fromDateKey, toDateKey, weekOf } from '../../src/features/planner/dates';
 import type { Garment } from '../../src/features/garments/types';
 import { nowIso } from '../../src/services/ids';
+import { launderWorn } from '../../src/features/garments/laundry';
 
 export default function PlanScreen() {
   const t = useTheme();
   const router = useRouter();
-  const { planner, outfits, garments } = useDb();
+  const { planner, outfits, garments, prefs } = useDb();
   const [today, setToday] = useState(() => toDateKey(new Date()));
   const params = useLocalSearchParams<{ date?: string }>();
   // A day can be opened from wear history; anything malformed falls back to today rather than blank.
@@ -71,17 +72,31 @@ export default function PlanScreen() {
   function pick(outfitId: string) {
     const mode = choosing;
     setChoosing(null);
-    void change(() =>
-      mode === 'worn'
-        ? planner.markWorn(day, outfitId, wear?.note ?? null, nowIso(), { replace: true })
-        : planner.setPlan(day, outfitId, nowIso()),
-    );
+    if (mode === 'worn') void change(() => wore(() => planner.markWorn(day, outfitId, wear?.note ?? null, nowIso(), { replace: wear?.outfit_id !== outfitId })));
+    else void change(() => planner.setPlan(day, outfitId, nowIso()));
   }
+
+  /** Record a wear, then apply the auto-laundry preference to it. */
+  async function wore(record: () => Promise<unknown>) {
+    await record();
+    await launderWorn({ prefs, planner, garments }, day, today, nowIso());
+  }
+
+  const copyLastWeek = () =>
+    void change(async () => {
+      const added = await planner.copyWeek(addDays(from, -7), from, nowIso());
+      Alert.alert(added ? `Planned ${added} day${added === 1 ? '' : 's'}` : 'Nothing to copy', added ? 'Days already planned were left as they were.' : 'Last week has no plans for the free days.');
+    });
+
+  const clearWeek = () =>
+    confirmDestructive('Clear this week’s plan', 'Planned outfits are removed. The wear record is kept.', 'Clear', () =>
+      void change(() => planner.clearPlans(from, to)),
+    );
 
   /** Open the garment picker for a wear that has no saved outfit (garments load once). */
   const openAdHoc = () =>
     void run(async () => {
-      if (!allGarments) setAllGarments(await garments.query({ limit: -1 }));
+      setAllGarments(await garments.query({ limit: -1 }));
       setPicks([]);
       setAdHocNote('');
       setChoosing('adhoc');
@@ -92,7 +107,7 @@ export default function PlanScreen() {
 
   const logAdHoc = () =>
     void run(async () => {
-      await planner.markWornGarments(day, picks, adHocNote.trim() || null, nowIso(), { replace: true });
+      await wore(() => planner.markWornGarments(day, picks, adHocNote.trim() || null, nowIso(), { replace: true }));
       setChoosing(null);
       setPicks([]);
       setAdHocNote('');
@@ -198,7 +213,7 @@ export default function PlanScreen() {
             ) : (
               <View style={{ gap: spacing.sm }}>
                 {plan ? (
-                  <Button title="Mark planned as worn" disabled={busy} onPress={() => void change(() => planner.markWorn(day, plan.outfit_id, null, nowIso()))} />
+                  <Button title="Mark planned as worn" disabled={busy} onPress={() => void change(() => wore(() => planner.markWorn(day, plan.outfit_id, null, nowIso())))} />
                 ) : null}
                 <Button title={plan ? 'Wore something else' : 'Record what I wore'} variant="secondary" disabled={busy} onPress={recordWorn} />
                 <Button title="Log individual clothes instead" variant="ghost" disabled={busy} onPress={openAdHoc} />
@@ -207,6 +222,13 @@ export default function PlanScreen() {
           </Card>
         </>
       )}
+
+      {data.all.length > 0 ? (
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm }}>
+          <Button title="Copy last week" variant="secondary" disabled={busy} onPress={copyLastWeek} style={{ flex: 1 }} />
+          {data.plans.length > 0 ? <Button title="Clear week" variant="ghost" disabled={busy} onPress={clearWeek} style={{ flex: 1 }} /> : null}
+        </View>
+      ) : null}
 
       <Card style={{ paddingVertical: spacing.lg }}>
         <SectionHeader title="Recent wear history" />

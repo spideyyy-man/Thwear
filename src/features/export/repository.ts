@@ -25,6 +25,11 @@ interface GarmentRow {
   brand: string | null;
   material: string | null;
   season: string | null;
+  size: string | null;
+  store: string | null;
+  care: string | null;
+  pattern: string | null;
+  retired_reason: string | null;
 }
 
 interface WearRow {
@@ -59,7 +64,12 @@ export class ExportRepository {
               (SELECT a.value FROM garment_attributes a
                 WHERE a.garment_id = g.id AND a.key = 'material') AS material,
               (SELECT a.value FROM garment_attributes a
-                WHERE a.garment_id = g.id AND a.key = 'season') AS season
+                WHERE a.garment_id = g.id AND a.key = 'season') AS season,
+              (SELECT a.value FROM garment_attributes a WHERE a.garment_id = g.id AND a.key = 'size') AS size,
+              (SELECT a.value FROM garment_attributes a WHERE a.garment_id = g.id AND a.key = 'store') AS store,
+              (SELECT a.value FROM garment_attributes a WHERE a.garment_id = g.id AND a.key = 'care') AS care,
+              (SELECT a.value FROM garment_attributes a WHERE a.garment_id = g.id AND a.key = 'pattern') AS pattern,
+              g.retired_reason
          FROM garments g
          LEFT JOIN garment_classes c ON c.id = g.class_id
         ORDER BY COALESCE(c.name, ''), g.name, g.created_at, g.id`,
@@ -81,6 +91,11 @@ export class ExportRepository {
       inLaundry: r.in_laundry === 1,
       notes: r.notes,
       createdAt: r.created_at,
+      size: r.size,
+      store: r.store,
+      care: r.care,
+      pattern: r.pattern,
+      retired: r.retired_reason,
     }));
   }
 

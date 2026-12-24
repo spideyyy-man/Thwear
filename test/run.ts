@@ -745,7 +745,7 @@ async function main() {
     await apr.markWornGarments('2025-05-01', [a], null, at);
     const one = await read('2025-05-01');
     ok('adhoc: a wear without an outfit stores no outfit id', one?.outfit_id === null);
-    ok('adhoc: the wear is named after the garment', one?.outfit_name === 'Navy T Shirt');
+    ok('adhoc: the wear is named after the garment', one?.outfit_name === 'Navy T-shirt');
     ok('adhoc: the garment is linked to the wear', one?.garments.length === 1 && one?.garments[0] === a);
     ok('adhoc: the wear appears in history', (await apr.history()).some((w) => w.date === '2025-05-01' && w.outfit_id === null));
 
@@ -765,7 +765,7 @@ async function main() {
     await apr.markWornGarments('2025-05-01', [a, b], 'Cold day', at, { replace: true });
     const two = await read('2025-05-01');
     ok('adhoc: replace rewrites the day with both garments and the note', two?.garments.length === 2 && two?.note === 'Cold day' && two?.id !== one?.id);
-    ok('adhoc: several garments are named with a count', two?.outfit_name === 'Navy T Shirt + 1 more');
+    ok('adhoc: several garments are named with a count', two?.outfit_name === 'Navy T-shirt + 1 more');
     ok('adhoc: ad-hoc wears feed the garment wear count', (await adb.getFirstAsync<{ n: number }>('SELECT COUNT(*) AS n FROM wear_log_garments WHERE garment_id = ?', [b]))?.n === 1);
 
     let emptyRefused = false;
@@ -1285,7 +1285,7 @@ async function main() {
     ok(
       'export garments: label, category and attributes are carried',
       teeRow?.name === 'Blue, "soft" tee' &&
-        teeRow.category === 'T Shirt' &&
+        teeRow.category === 'T-shirt' &&
         jeansRow?.name === 'Black Jeans' &&
         jeansRow.category === 'Jeans' &&
         jeansRow.brand === "Levi's" &&
@@ -1316,7 +1316,7 @@ async function main() {
     );
     ok(
       'export garments: a name with a comma and quotes survives',
-      teeLine.startsWith(`${csvTee},"Blue, ""soft"" tee",T Shirt,Navy,,,`) &&
+      teeLine.startsWith(`${csvTee},"Blue, ""soft"" tee",T-shirt,Navy,,,`) &&
         teeLine.includes('"Café\nline two"'),
     );
 

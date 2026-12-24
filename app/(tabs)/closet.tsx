@@ -20,13 +20,14 @@ import { ImageService } from '../../src/services/images';
 import { nowIso } from '../../src/services/ids';
 import { FadeIn, PressableScale, useEntrance } from '../../src/components/motion';
 
-const SPACER = { id: '__spacer__' };
+const spacer = (i: number) => ({ id: `__spacer__${i}` });
+type Spacer = ReturnType<typeof spacer>;
 type BulkField = 'brand' | 'material' | 'season';
 
 export default function ClosetScreen() {
   const t = useTheme();
   const router = useRouter();
-  const { db, garments } = useDb();
+  const { db, garments, prefs } = useDb();
   const undo = useUndo();
   const [query, setQuery] = useState('');
   const [filters, setFilters] = useState<Filters>(NO_FILTERS);
@@ -38,13 +39,15 @@ export default function ClosetScreen() {
   const { busy, run } = useAction();
 
   const fetcher = useCallback(async () => {
-    const [items, options] = await Promise.all([
+    const [items, options, columnsPref] = await Promise.all([
       garments.query({
         macroId: filters.macro,
         color: filters.color,
         brand: filters.brand,
         material: filters.material,
         season: filters.season,
+        size: filters.size,
+        retired: filters.retired,
         availableOnly: filters.availableOnly,
         favoritesOnly: filters.favoritesOnly,
         laundryOnly: filters.laundryOnly,
@@ -55,12 +58,13 @@ export default function ClosetScreen() {
         limit: -1,
       }),
       garments.filterOptions(),
+      prefs.get('closet_columns'),
     ]);
-    return { items, options };
-  }, [garments, query, filters]);
+    return { items, options, columns: columnsPref === '3' ? 3 : 2 };
+  }, [garments, prefs, query, filters]);
   const { data, error, reload } = useLoad(fetcher);
   const entrance = useEntrance(data != null);
-  const list = useRef<FlatList<Garment | typeof SPACER>>(null);
+  const list = useRef<FlatList<Garment | Spacer>>(null);
   useScrollToTop(list);
   const items = data?.items ?? [];
   // Only act on garments that are visible, so a changed filter can never delete something unseen.
@@ -127,8 +131,14 @@ export default function ClosetScreen() {
     setFilters((v) => ({ ...NO_FILTERS, sort: v.sort }));
   }
 
-  // A lone last card would stretch to full width, so pad odd lists with an invisible cell.
-  const grid: (Garment | typeof SPACER)[] = items.length % 2 === 1 ? [...items, SPACER] : items;
+  const columns = data?.columns ?? 2;
+  // A short last row would stretch its cards, so pad it with invisible cells.
+  const grid: (Garment | Spacer)[] = [...items, ...Array.from({ length: (columns - (items.length % columns)) % columns }, (_, i) => spacer(i))];
+  const toggleColumns = () =>
+    void run(async () => {
+      await prefs.set('closet_columns', columns === 2 ? '3' : '2');
+      reload();
+    }, 'Could not save the preference');
 
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: t.bg }} edges={['top']}>
@@ -141,7 +151,7 @@ export default function ClosetScreen() {
               <Button title="Cancel" variant="ghost" onPress={stopSelecting} />
             ) : (
               <View style={{ flexDirection: 'row', gap: spacing.sm }}>
-                {items.length > 0 ? <Button title="Select" variant="ghost" onPress={() => setSelected(new Set())} /> : null}
+                {items.length > 0 && !filters.retired ? <Button title="Select" variant="ghost" onPress={() => setSelected(new Set())} /> : null}
                 <Button title="+ Add" variant="secondary" onPress={() => router.push('/garment/new')} />
               </View>
             )
@@ -162,6 +172,7 @@ export default function ClosetScreen() {
         brands={data?.options.brands ?? []}
         materials={data?.options.materials ?? []}
         seasons={data?.options.seasons ?? []}
+        sizes={data?.options.sizes ?? []}
         onChange={setFilters}
         onClose={() => setFiltering(false)}
       />
@@ -197,7 +208,8 @@ export default function ClosetScreen() {
           data={grid}
           extraData={selected}
           keyExtractor={(g) => g.id}
-          numColumns={2}
+          key={columns}
+          numColumns={columns}
           columnWrapperStyle={{ gap: spacing.md }}
           contentContainerStyle={{ padding: spacing.lg, paddingTop: spacing.sm, paddingBottom: spacing.xxl, gap: spacing.md }}
           showsVerticalScrollIndicator={false}
@@ -213,9 +225,12 @@ export default function ClosetScreen() {
               </AppText>
               {selected ? (
                 <Button title="Select all" variant="ghost" onPress={() => setSelected(new Set(items.map((g) => g.id)))} />
-              ) : filtersActive ? (
-                <Button title="Clear filters" variant="ghost" onPress={clearFilters} />
-              ) : null}
+              ) : (
+                <View style={{ flexDirection: 'row', gap: spacing.sm }}>
+                  <Button title={columns === 2 ? 'Smaller' : 'Larger'} variant="ghost" onPress={toggleColumns} />
+                  {filtersActive ? <Button title="Clear filters" variant="ghost" onPress={clearFilters} /> : null}
+                </View>
+              )}
             </View>
           }
           renderItem={({ item, index }) => {
@@ -228,7 +243,7 @@ export default function ClosetScreen() {
               <FadeIn index={index} entrance={entrance} style={{ flex: 1 }}>
                 <PressableScale
                   onPress={() => (selected ? toggle(g.id) : router.push(`/garment/${g.id}`))}
-                  onLongPress={() => toggle(g.id)}
+                  onLongPress={filters.retired ? undefined : () => toggle(g.id)}
                   accessibilityRole="button"
                   accessibilityLabel={`${garmentLabel(g)}, ${category}${g.favorite ? ', favourite' : ''}${g.in_laundry ? ', in laundry' : g.available ? '' : ', unavailable'}`}
                   accessibilityState={selected ? { selected: on } : undefined}

@@ -13,6 +13,7 @@ import { PreferencesRepository } from '../../src/features/preferences/repository
 import { PlannerRepository } from '../../src/features/planner/repository';
 import { CollectionRepository } from '../../src/features/collections/repository';
 import { PackingRepository } from '../../src/features/packing/repository';
+import { WishlistRepository } from '../../src/features/wishlist/repository';
 import { UndoProvider } from '../../src/components/Undo';
 import { flyToCloset, takeFlights } from '../../src/components/motion';
 import { toDateKey } from '../../src/features/planner/dates';
@@ -28,6 +29,11 @@ import ImportQueueScreen from '../../app/ingest/queue';
 import ProfileScreen from '../../app/(tabs)/profile';
 import PackingIndexScreen from '../../app/packing/index';
 import PackingListScreen from '../../app/packing/[id]';
+import ShuffleScreen from '../../app/shuffle';
+import LaundryScreen from '../../app/laundry';
+import DeclutterScreen from '../../app/declutter';
+import WishlistScreen from '../../app/wishlist';
+import InsightsScreen from '../../app/insights';
 
 // A loaded or slow machine can take well over the 1 s default to settle a screen.
 configure({ asyncUtilTimeout: 15000 });
@@ -83,6 +89,7 @@ async function makeDb() {
     planner: new PlannerRepository(db),
     collections: new CollectionRepository(db),
     packing: new PackingRepository(db),
+    wishlist: new WishlistRepository(db),
   };
 }
 
@@ -358,7 +365,7 @@ test('import queue: refuses a half-filled garment, then saves each photo and fin
   expect((await mockDb.garments.query({})).length).toBe(0);
 
   await fireEvent.press(screen.getByLabelText('Category: not selected'));
-  await fireEvent.press(await screen.findByText('T Shirt'));
+  await fireEvent.press(await screen.findByText('T-shirt'));
   await fireEvent.press(screen.getByLabelText('Navy'));
   await fireEvent.press(screen.getByText('Save and next'));
 
@@ -452,4 +459,59 @@ test('fly-to-closet: queued adds are capped and play only once', () => {
   flyToCloset(12);
   expect(takeFlights()).toBe(3);
   expect(takeFlights()).toBe(0);
+});
+
+test('shuffle: draws a look from clean clothes and saves it as an outfit', async () => {
+  await addGarments();
+  await show(<ShuffleScreen />);
+  await fireEvent.press(await screen.findByText('Save as outfit'));
+  await waitFor(async () => expect(await mockDb.outfits.count()).toBe(1));
+});
+
+test('laundry: everything can be marked clean at once', async () => {
+  await addGarments();
+  await mockDb.garments.setLaundryMany(['g1'], NOW);
+  await show(<LaundryScreen />);
+  await fireEvent.press(await screen.findByText('Mark all clean'));
+  expect(await screen.findByText('Nothing in the wash')).toBeTruthy();
+});
+
+test('garment: wore it today records the day, retiring keeps the record and can be undone', async () => {
+  await addGarments();
+  mockParams = { id: 'g1' };
+  await show(<GarmentScreen />);
+  await fireEvent.press(await screen.findByText('Wore it today'));
+  await waitFor(async () => expect(await mockDb.planner.wornGarmentIds(toDateKey(new Date()))).toEqual(['g1']));
+  await fireEvent.press(screen.getByText('Retire (sold or donated)'));
+  await fireEvent.press(screen.getByText('Donated'));
+  expect(await screen.findByText('Return to wardrobe')).toBeTruthy();
+  expect(await mockDb.garments.count()).toBe(1);
+  await fireEvent.press(screen.getByText('Return to wardrobe'));
+  await waitFor(async () => expect(await mockDb.garments.count()).toBe(2));
+});
+
+test('declutter: keeping a piece takes it off the review list', async () => {
+  await mockDb.garments.create({ id: 'old', class_id: 101, name: 'Dusty shirt', color: 'Navy', created_at: '2020-01-01T00:00:00.000Z', updated_at: NOW });
+  await show(<DeclutterScreen />);
+  await fireEvent.press(await screen.findByText('Keep'));
+  expect(await screen.findByText('Nothing to review')).toBeTruthy();
+});
+
+test('wishlist: a wish is saved and flags a similar garment already owned', async () => {
+  await addGarments();
+  await mockDb.wishlist.add({ id: 'w', name: 'Another shirt', class_id: 101, color: 'navy', price_cents: null, currency: null, note: null, created_at: NOW });
+  await show(<WishlistScreen />);
+  expect(await screen.findByText(/You already own 1 like this: Oxford shirt/)).toBeTruthy();
+  await fireEvent.press(screen.getByText('I bought it'));
+  expect(mockPush).toHaveBeenCalledWith('/garment/new?wishId=w');
+});
+
+test('insights: shows use and can share a summary without prices', async () => {
+  await addGarments();
+  const spy = jest.spyOn(Share, 'share').mockResolvedValue({ action: 'sharedAction' } as never);
+  await show(<InsightsScreen />);
+  expect(await screen.findByText('Worn in 90 days')).toBeTruthy();
+  await fireEvent.press(screen.getByText('Share summary'));
+  expect(spy).toHaveBeenCalledWith({ message: expect.stringContaining('2 garments') });
+  spy.mockRestore();
 });

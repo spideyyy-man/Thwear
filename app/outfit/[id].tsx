@@ -8,6 +8,7 @@ import { GarmentPicker } from '../../src/components/GarmentPicker';
 import { GarmentThumb } from '../../src/components/GarmentThumb';
 import { OutfitComposition } from '../../src/components/OutfitComposition';
 import { OutfitItems } from '../../src/components/OutfitItems';
+import { launderWorn } from '../../src/features/garments/laundry';
 import { LoadError, confirmDestructive, errorText, useAction, useLoad, useUnsavedGuard } from '../../src/components/screen-helpers';
 import { numeric, radius, spacing, useTheme } from '../../src/theme';
 import { newId, nowIso } from '../../src/services/ids';
@@ -22,7 +23,7 @@ export default function OutfitDetailScreen() {
   const t = useTheme();
   const router = useRouter();
   const { id } = useLocalSearchParams<{ id: string }>();
-  const { db, outfits, garments, planner, collections } = useDb();
+  const { db, outfits, garments, planner, collections, packing, prefs } = useDb();
   const undo = useUndo();
   const [newCollection, setNewCollection] = useState('');
   const [form, setForm] = useState<{ name: string; notes: string; occasion: string } | null>(null);
@@ -30,12 +31,12 @@ export default function OutfitDetailScreen() {
   const { busy, run } = useAction();
 
   const fetcher = useCallback(async () => {
-    const [outfit, all, history, groups, memberOf] = await Promise.all([
-      outfits.getWithGarments(id), garments.list(-1), planner.history(-1), collections.list(), collections.idsForOutfit(id),
+    const [outfit, all, history, groups, memberOf, lists] = await Promise.all([
+      outfits.getWithGarments(id), garments.list(-1), planner.history(-1), collections.list(), collections.idsForOutfit(id), packing.list(),
     ]);
     const todayWear = history.find((w) => w.date === toDateKey(new Date()));
-    return { outfit, all, groups, memberOf, todayWear, lastWorn: history.find((w) => w.outfit_id === id)?.date ?? null };
-  }, [id, outfits, garments, planner, collections]);
+    return { outfit, all, groups, memberOf, lists, todayWear, lastWorn: history.find((w) => w.outfit_id === id)?.date ?? null };
+  }, [id, outfits, garments, planner, collections, packing]);
   const { data, error, reload } = useLoad(fetcher);
   const stored = data?.outfit;
   const allowLeave = useUnsavedGuard(
@@ -80,7 +81,9 @@ export default function OutfitDetailScreen() {
   function wornToday() {
     const record = () =>
       void change(async () => {
-        await planner.markWorn(today, id, todayWear?.note ?? null, nowIso(), { replace: true });
+        // Recording the same outfit again must not rebuild the day and drop pieces added with "Wore it today".
+        await planner.markWorn(today, id, todayWear?.note ?? null, nowIso(), { replace: todayWear?.outfit_id !== id });
+        await launderWorn({ prefs, planner, garments }, today, today, nowIso());
         Alert.alert('Recorded', 'Marked as worn today.');
       });
     if (todayWear && todayWear.outfit_id !== id) {
@@ -117,10 +120,8 @@ export default function OutfitDetailScreen() {
 
   const choosePhoto = (source: 'library' | 'camera') =>
     run(async () => {
-      const permission =
-        source === 'camera' ? await ImagePicker.requestCameraPermissionsAsync() : await ImagePicker.requestMediaLibraryPermissionsAsync();
-      if (!permission.granted) {
-        Alert.alert('Permission needed', `Allow ${source === 'camera' ? 'camera' : 'photo'} access in Settings to add a photo.`);
+      if (source === 'camera' && !(await ImagePicker.requestCameraPermissionsAsync()).granted) {
+        Alert.alert('Permission needed', 'Allow camera access in Settings to add a photo.');
         return;
       }
       const options: ImagePicker.ImagePickerOptions = { quality: 0.9, mediaTypes: ['images'], allowsEditing: true };
@@ -321,6 +322,26 @@ export default function OutfitDetailScreen() {
           />
         ) : null}
       </View>
+
+      {data.lists.length > 0 ? (
+        <View style={{ gap: spacing.md }}>
+          <SectionHeader title="Pack this outfit" />
+          <Rule />
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm }}>
+            {data.lists.map((l) => (
+              <Chip
+                key={l.id}
+                label={l.name}
+                selected={false}
+                onPress={() => void change(async () => {
+                  const added = await packing.add(l.id, ids, nowIso());
+                  Alert.alert(l.name, added ? `Added ${added} to the list.` : 'Everything here is already on the list.');
+                })}
+              />
+            ))}
+          </View>
+        </View>
+      ) : null}
 
       <View style={{ gap: spacing.sm, marginTop: spacing.sm }}>
         <Rule style={{ marginBottom: spacing.sm }} />

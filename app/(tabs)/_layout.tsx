@@ -50,7 +50,7 @@ export default function TabsLayout() {
           // header treatment and to reclaim vertical space.
           headerShown: false,
           tabBarActiveTintColor: t.accent,
-          tabBarInactiveTintColor: t.faint,
+          tabBarInactiveTintColor: t.muted,
           tabBarStyle: {
             backgroundColor: t.bg,
             borderTopColor: t.rule,

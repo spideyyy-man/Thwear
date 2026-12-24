@@ -56,6 +56,15 @@ export function dateKeyMonthsAgo(months: number, from: Date = new Date()): strin
   return `${target.getFullYear()}-${pad(target.getMonth() + 1)}-${pad(target.getDate())}`;
 }
 
+/** Digits as typed on a number pad become YYYY-MM-DD. */
+export function formatDateInput(value: string): string {
+  return value
+    .replace(/\D/g, '')
+    .slice(0, 8)
+    .replace(/^(\d{4})(\d)/, '$1-$2')
+    .replace(/^(\d{4}-\d{2})(\d)/, '$1-$2');
+}
+
 /** True for a real calendar day in 'YYYY-MM-DD' form. */
 export function isIsoDate(text: string): boolean {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text.trim());
