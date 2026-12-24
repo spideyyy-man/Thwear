@@ -1,7 +1,7 @@
 import React, { useCallback, useState } from 'react';
 import { Alert, Share, View } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter, type Href } from 'expo-router';
 import { useDb } from '../../src/providers/DatabaseProvider';
 import { AppText, Badge, Button, Card, Chip, EmptyState, LoadingView, Rule, Screen, SectionHeader, TextField } from '../../src/components/ui';
 import { GarmentPicker } from '../../src/components/GarmentPicker';
@@ -287,6 +287,10 @@ export default function OutfitDetailScreen() {
           style={{ flex: 1 }}
         />
       </View>
+
+      {outfit.garments.length > 0 ? (
+        <Button title="View in 3D" variant="secondary" onPress={() => router.push(`/studio?outfit=${id}` as Href)} />
+      ) : null}
 
       <Button title="Share outfit" variant="secondary" disabled={busy} onPress={() => void shareOutfit()} />
 

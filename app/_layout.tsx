@@ -55,6 +55,7 @@ function ThemedStack() {
       <Stack.Screen name="laundry" options={{ title: 'Laundry' }} />
       <Stack.Screen name="wishlist" options={{ title: 'Wishlist' }} />
       <Stack.Screen name="declutter" options={{ title: 'Declutter' }} />
+      <Stack.Screen name="studio" options={{ title: '3D try-on' }} />
       <Stack.Screen name="packing/index" options={{ title: 'Packing' }} />
       <Stack.Screen name="packing/new" options={{ title: 'New packing list', presentation: 'modal', animation: move('slide_from_bottom') }} />
       <Stack.Screen name="packing/[id]" options={{ title: 'Packing list' }} />

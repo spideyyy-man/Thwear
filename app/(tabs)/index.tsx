@@ -80,6 +80,7 @@ function NavRow({
 }
 
 const TOOLS = [
+  { title: '3D try-on', icon: 'body-outline', href: '/studio' },
   { title: 'Shuffle', icon: 'shuffle-outline', href: '/shuffle' },
   { title: 'Laundry', icon: 'water-outline', href: '/laundry' },
   { title: 'Insights', icon: 'bar-chart-outline', href: '/insights' },

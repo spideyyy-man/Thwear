@@ -34,6 +34,7 @@ import LaundryScreen from '../../app/laundry';
 import DeclutterScreen from '../../app/declutter';
 import WishlistScreen from '../../app/wishlist';
 import InsightsScreen from '../../app/insights';
+import StudioScreen from '../../app/studio';
 
 // A loaded or slow machine can take well over the 1 s default to settle a screen.
 configure({ asyncUtilTimeout: 15000 });
@@ -63,6 +64,15 @@ jest.mock('../../src/features/backup/crypto', () => ({
   isEncrypted: jest.fn(),
   encryptingWriter: jest.fn(),
   decryptingReader: jest.fn(),
+}));
+// The 3D view is a web view; what the screen hands it is the thing to check.
+const mockMannequin = jest.fn();
+jest.mock('../../src/components/Mannequin3D', () => ({
+  __esModule: true,
+  default: (props: unknown) => {
+    mockMannequin(props);
+    return null;
+  },
 }));
 jest.mock('expo-router', () => {
   const { useEffect } = jest.requireActual('react');
@@ -514,4 +524,15 @@ test('insights: shows use and can share a summary without prices', async () => {
   await fireEvent.press(screen.getByText('Share summary'));
   expect(spy).toHaveBeenCalledWith({ message: expect.stringContaining('2 garments') });
   spy.mockRestore();
+});
+
+test('3D try-on: the outfit is put on the chosen body, and the choice is remembered', async () => {
+  await addGarments();
+  await mockDb.outfits.create({ id: 'o3', name: 'Daily', created_at: NOW, updated_at: NOW }, ['g1', 'g2']);
+  mockParams = { outfit: 'o3' };
+  await show(<StudioScreen />);
+  await waitFor(() => expect(mockMannequin.mock.lastCall?.[0].items.map((i: { shape: string }) => i.shape).sort()).toEqual(['tee', 'trousers']));
+  await fireEvent.press(screen.getByText('Tall'));
+  await waitFor(async () => expect(await mockDb.prefs.get('body_model')).toBe('tall'));
+  expect(mockMannequin.mock.lastCall?.[0].body.id).toBe('tall');
 });

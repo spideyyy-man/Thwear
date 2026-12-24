@@ -2,7 +2,7 @@ import React, { useCallback, useState } from 'react';
 import { Alert, Pressable, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter, type Href } from 'expo-router';
 import { useDb } from '../../src/providers/DatabaseProvider';
 import { AppText, Button, Field, Chip, EmptyState, LoadingView, Rule, Screen, SectionHeader, TextField } from '../../src/components/ui';
 import { ClassPicker } from '../../src/components/ClassPicker';
@@ -253,6 +253,7 @@ export default function GarmentDetailScreen() {
             <Button title="Wore it today" onPress={woreToday} disabled={busy} />
           )}
           <Button title="Edit" variant="secondary" onPress={() => setForm(initial)} />
+          <Button title="View in 3D" variant="secondary" onPress={() => router.push(`/studio?garment=${id}` as Href)} />
           <Button title="Duplicate garment" variant="secondary" onPress={duplicate} disabled={busy} />
           {g.retired_at ? null : retiring ? (
             <View style={{ gap: spacing.sm }}>

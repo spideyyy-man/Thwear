@@ -13,6 +13,9 @@ import { addDays, fromDateKey, toDateKey, weekOf } from '../src/features/planner
 import { loadInsights } from '../src/features/insights/repository';
 import { createBackup, inspectBackup, restoreBackup, BACKUP_TABLES, type BackupFiles } from '../src/features/backup/backup';
 import type { ByteReader, ByteWriter } from '../src/features/backup/zip';
+import { BODY_MODELS, bodyModel, shapeFor } from '../src/features/studio/models';
+import { isolate } from '../src/features/studio/cutout';
+import { GARMENT_CLASSES } from '../src/taxonomy/taxonomy';
 import { csvField } from '../src/features/export/csv';
 import { rebaseImagePaths, unusedRestoreDirs } from '../src/features/backup/paths';
 import { NO_TRIM, cropRect, trimBy } from '../src/features/garments/crop';
@@ -538,6 +541,27 @@ async function main() {
     assert.equal(csvField('=1+1'), "'=1+1");
     assert.equal(csvField('@SUM(A1)'), "'@SUM(A1)");
     assert.equal(csvField(-5), '-5');
+  });
+
+  await check('3D: seven bodies, and every wearable class has a shape', () => {
+    assert.equal(new Set(BODY_MODELS.map((m) => m.id)).size, 7);
+    assert.equal(bodyModel('nonsense').id, 'average');
+    const unshown = GARMENT_CLASSES.filter((c) => !shapeFor(c.id)).map((c) => c.name);
+    assert.deepEqual(unshown, ['sunglasses', 'eyeglasses', 'watch', 'tie', 'gloves', 'socks']);
+    assert.equal(shapeFor(null), null);
+  });
+
+  await check('3D: a plain background is cut away and painted the garment colour', () => {
+    // 10x10 white with a red 4x6 block in it.
+    const px = new Uint8ClampedArray(400).fill(255);
+    for (let y = 2; y < 8; y++) for (let x = 3; x < 7; x++) px.set([200, 0, 0, 255], (y * 10 + x) * 4);
+    const { average, box } = isolate(px, 10, 10);
+    assert.deepEqual(box, { x: 3, y: 2, width: 4, height: 6 });
+    assert.deepEqual(average, [200, 0, 0]);
+    assert.deepEqual([...px.slice(0, 3)], [200, 0, 0]);
+    // One flat colour has no garment to find: leave it whole.
+    const flat = new Uint8ClampedArray(400).fill(255);
+    assert.deepEqual(isolate(flat, 10, 10).box, { x: 0, y: 0, width: 10, height: 10 });
   });
 
   await check('crop: always stays inside the photo and keeps at least a fifth', () => {
