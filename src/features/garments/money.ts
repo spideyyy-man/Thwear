@@ -7,30 +7,54 @@
 /** Largest accepted price, in cents (10 trillion). Guards against overflow and typos. */
 const MAX_CENTS = 1_000_000_000_000_000;
 
+/** ISO 4217 currencies without a smaller unit. They are still stored times 100, like every price. */
+const WHOLE_ONLY = new Set('BIF CLP DJF GNF ISK JPY KMF KRW PYG RWF UGX UYI VND VUV XAF XOF XPF'.split(' '));
+const wholeOnly = (currency: string | null) => WHOLE_ONLY.has(normalizeCurrency(currency ?? '') ?? '');
+
+/** What to tell someone whose price could not be read. */
+export const PRICE_HELP = 'Write the price like 1299 or 49.99. Currencies such as JPY take whole numbers only.';
+
+/** The mark this phone's region puts between thousands: "," in 1,234,567. */
+const regionMark = () => (1234567).toLocaleString().replace(/\d/g, '')[0] ?? '';
+
 /**
- * Parse a typed price like "49.99" (or "49,99") into integer cents.
- * Returns null for an empty field (meaning "clear it") and 'invalid' for anything unparsable.
+ * Parse a typed price into integer cents. Accepts "49.99", "49,99", and grouped amounts such as
+ * "1,299.00", "1.299,00", "1 299" and "1,29,999".
+ * "1,299" on its own means a thousand in one region and just over one in another, so it is read only
+ * when the comma is this region's thousands mark. Anything unclear is 'invalid', never a guess.
+ * Returns null for an empty field (meaning "clear it").
  */
-export function parsePriceToCents(text: string): number | null | 'invalid' {
-  const trimmed = text.trim().replace(/\s/g, '').replace(/,/g, '.');
-  if (!trimmed) return null;
-  if (!/^\d+(\.\d{1,2})?$/.test(trimmed)) return 'invalid';
-  const [whole, fraction = ''] = trimmed.split('.');
-  const cents = Number(whole) * 100 + Number((fraction + '00').slice(0, 2));
+export function parsePriceToCents(text: string, currency: string | null = null, thousands = regionMark()): number | null | 'invalid' {
+  const typed = text.trim().replace(/[\s'’]/g, ' ');
+  if (!typed) return null;
+  // The last "." or "," starts the decimals only when one or two digits follow it.
+  const match = /^(\d[\d ,.]*?)(?:([.,])(\d{1,2}))?$/.exec(typed);
+  if (!match) return 'invalid';
+  const [, whole = '', point, fraction = ''] = match;
+  const mark = /[ ,.]/.exec(whole)?.[0];
+  if (mark) {
+    const groups = whole.split(mark);
+    const grouped = /^[1-9]\d{0,2}(_\d{3})+$|^[1-9]\d?(_\d{2})+_\d{3}$/.test(groups.join('_'));
+    const clear = point != null || groups.length > 2 || mark === ' ' || mark === thousands;
+    if (!grouped || mark === point || !clear) return 'invalid';
+  }
+  if (Number(fraction) > 0 && wholeOnly(currency)) return 'invalid';
+  const cents = Number(whole.replace(/\D/g, '')) * 100 + Number(fraction.padEnd(2, '0'));
   if (!Number.isSafeInteger(cents) || cents > MAX_CENTS) return 'invalid';
   return cents;
 }
 
 /** Render stored cents back into the editable text form ("49.99"). Empty when unset. */
-export function centsToPriceText(cents: number | null): string {
+export function centsToPriceText(cents: number | null, currency: string | null = null): string {
   if (cents == null) return '';
-  return (cents / 100).toFixed(2);
+  return (cents / 100).toFixed(wholeOnly(currency) && cents % 100 === 0 ? 0 : 2);
 }
 
-/** Human-readable price for detail rows, e.g. "49.99 USD". Null when the price is unknown. */
+/** Human-readable price in this region's number style, e.g. "1,299.00 USD". Null when unknown. */
 export function formatMoney(cents: number | null, currency: string | null): string | null {
   if (cents == null) return null;
-  const amount = (cents / 100).toFixed(2);
+  const digits = wholeOnly(currency) ? 0 : 2;
+  const amount = (cents / 100).toLocaleString(undefined, { minimumFractionDigits: digits, maximumFractionDigits: digits });
   return currency ? `${amount} ${currency}` : amount;
 }
 

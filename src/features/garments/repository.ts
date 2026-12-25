@@ -7,7 +7,7 @@ import type { Garment, GarmentQuery, GarmentUpdate, MacroCount, NewGarment, Reti
  * Structured attribute keys stored in garment_attributes. `season` is no longer collected in the UI but
  * stays readable so existing data survives and the field can return without a migration.
  */
-export const GARMENT_ATTRIBUTE_KEYS = ['brand', 'material', 'season', 'size', 'store', 'care', 'pattern', 'kept_at'] as const;
+export const GARMENT_ATTRIBUTE_KEYS = ['brand', 'material', 'season', 'size', 'store', 'care', 'pattern', 'kept_at', 'repair', 'repair_since'] as const;
 export type GarmentAttributeKey = (typeof GARMENT_ATTRIBUTE_KEYS)[number];
 export type GarmentAttributes = Partial<Record<GarmentAttributeKey, string>>;
 
@@ -58,6 +58,23 @@ export class GarmentRepository {
       await this.writeAttributes(garmentId, attrs);
       if (updatedAt) await this.db.runAsync('UPDATE garments SET updated_at = ? WHERE id = ?', [updatedAt, garmentId]);
     });
+  }
+
+  /** Put a piece on the mending list, or take it off with null. `since` is an ISO timestamp. */
+  async setRepair(id: string, repair: { note: string; since: string } | null, updatedAt: string): Promise<void> {
+    // The note is what marks the piece, so it is never left blank.
+    await this.setAttributes(id, { repair: repair ? repair.note.trim() || 'Needs repair' : '', repair_since: repair?.since ?? '' }, updatedAt);
+  }
+
+  /** Owned garments waiting for a repair, longest wait first. */
+  async mending(): Promise<(Garment & { repair: string; repair_since: string | null })[]> {
+    return this.db.getAllAsync(
+      `SELECT g.*, r.value AS repair, s.value AS repair_since FROM garments g
+         JOIN garment_attributes r ON r.garment_id = g.id AND r.key = 'repair'
+         LEFT JOIN garment_attributes s ON s.garment_id = g.id AND s.key = 'repair_since'
+        WHERE g.retired_at IS NULL
+        ORDER BY s.value IS NULL, s.value, g.id`,
+    );
   }
 
   /** Upsert-by-key, deleting any key whose value is blank. Call inside a transaction. */
@@ -288,8 +305,8 @@ export class GarmentRepository {
   async duplicate(id: string, newGarmentId: string, updatedAt: string): Promise<string | null> {
     const src = await this.getById(id);
     if (!src) return null;
-    // The copy is a new piece: the original's "Keep" in Declutter does not carry over.
-    const { kept_at: _kept, ...attrs } = await this.getAttributes(id);
+    // The copy is a new piece: the original's "Keep" in Declutter and its repair do not carry over.
+    const { kept_at: _kept, repair: _repair, repair_since: _since, ...attrs } = await this.getAttributes(id);
     await this.db.withTransactionAsync(async () => {
       await this.create({
         id: newGarmentId,
@@ -341,12 +358,20 @@ export class GarmentRepository {
     return { orphanImagePath: await this.unreferenced(this.ownedPath(row)) };
   }
 
-  /** Point a garment at a new photo file; returns the old file if nothing else uses it. */
-  async replaceImage(id: string, path: string, bytes: number | null, updatedAt: string): Promise<{ orphanImagePath: string | null }> {
+  /**
+   * Point a garment at a new photo file. Returns the old file if nothing else uses it, and what the
+   * garment pointed at before, so passing that back undoes the change.
+   */
+  async replaceImage(
+    id: string,
+    path: string | null,
+    bytes: number | null,
+    updatedAt: string,
+  ): Promise<{ orphanImagePath: string | null; previous: Pick<Garment, 'image_path' | 'bytes'> }> {
     const row = await this.getById(id);
     if (!row) throw new Error('Garment not found.');
     await this.db.runAsync('UPDATE garments SET image_path = ?, bytes = ?, updated_at = ? WHERE id = ?', [path, bytes, updatedAt, id]);
-    return { orphanImagePath: await this.unreferenced(this.ownedPath(row)) };
+    return { orphanImagePath: await this.unreferenced(this.ownedPath(row)), previous: { image_path: row.image_path, bytes: row.bytes } };
   }
 
   /** Bulk availability change, all or nothing. */

@@ -11,11 +11,14 @@ import { PASSWORD_MIN } from '../features/backup/crypto';
 export function PasswordModal({
   visible,
   choosing,
+  error,
   onSubmit,
   onClose,
 }: {
   visible: boolean;
   choosing: boolean;
+  /** Why the last password did not work. */
+  error?: string;
   onSubmit: (password: string) => void;
   onClose: () => void;
 }) {
@@ -56,7 +59,7 @@ export function PasswordModal({
           <View style={{ gap: spacing.sm }}>
             <TextField secure label="Password" value={first} onChangeText={setFirst} placeholder={choosing ? 'Password (optional)' : 'Password'} autoFocus />
             {choosing && first ? <TextField secure label="Repeat password" value={second} onChangeText={setSecond} placeholder="Repeat password" /> : null}
-            <View accessibilityLiveRegion="polite">{problem ? <AppText variant="caption" color={t.warn}>{problem}</AppText> : null}</View>
+            <View accessibilityLiveRegion="polite">{problem ?? error ? <AppText variant="caption" color={t.warn}>{problem ?? error}</AppText> : null}</View>
           </View>
           <View style={{ gap: spacing.sm }}>
             <Button title={choosing && !first ? 'Back up without password' : 'Continue'} disabled={!!problem || (!choosing && !first)} onPress={() => done(true)} />

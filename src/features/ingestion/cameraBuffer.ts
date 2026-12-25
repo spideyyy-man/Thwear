@@ -5,13 +5,14 @@ import type { IngestionSource } from './types';
  * ingest review grid. The camera screen captures photos into this buffer and
  * navigates back; the ingest screen drains it on focus and appends the shots to
  * its review grid. Keeping it out of navigation params avoids serialising many
- * file URIs through the router and keeps the two screens decoupled.
+ * file URIs through the router and keeps the two screens decoupled. Photos recovered after Android
+ * closed the app (services/recovered-photos.ts) arrive the same way.
  */
 export interface CapturedPhoto {
   uri: string;
   width: number | null;
   height: number | null;
-  source: IngestionSource; // always 'camera' for this buffer
+  source: IngestionSource;
 }
 
 let buffer: CapturedPhoto[] = [];

@@ -6,11 +6,13 @@ npm run typecheck
 npm test              # data and logic checks against real SQLite
 npm run test:screens  # screens against real SQLite
 ```
+After changing a dependency or `docs/PRIVACY.md`, run `node scripts/make-about.js`. After changing the icon or the
+accent colour, run `node scripts/recolour-brand.js`.
 
 ## Where a change goes
 | Change | Place |
 |---|---|
-| Query or business rule | `src/features/<name>/` — no React imports, so `test/features.ts` can call it |
+| Query or business rule | `src/features/<name>/` — no React imports, so `test/checks/<area>.check.ts` can call it |
 | Screen | `app/` (the file path is the route); give it a title in `app/_layout.tsx` |
 | Shared control | `src/components/` — check `ui.tsx` and `screen-helpers.tsx` first |
 | Colour, type, spacing | `src/theme/index.ts` — no literal values in screens |
@@ -20,7 +22,8 @@ npm run test:screens  # screens against real SQLite
 ## Rules that protect user data
 - Never edit a shipped migration; add a new one.
 - A new table or column must be added to backup and restore (`BACKUP_TABLES` and `SINCE` in `src/features/backup/backup.ts`), and old backups must still restore.
-- A new column holding a file path must be added to `src/features/backup/paths.ts`.
+- A new file-path column must be added to `src/features/backup/paths.ts`, to `PATH_COLUMNS` and `referencedPaths` in `backup.ts`, and to `PHOTO_COLUMNS` in `src/features/ingestion/unusedPhotos.ts`.
+- A new place where photo copies are written must be emptied by `ImageService.deleteAll`.
 - Delete a photo file only after the database no longer points to it.
 - Destructive actions ask first or offer Undo.
 

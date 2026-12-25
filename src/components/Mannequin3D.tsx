@@ -1,14 +1,16 @@
 'use dom';
 /**
  * A mannequin wearing the chosen garments, drawn with three.js inside an Expo DOM component (a web
- * view), so no native 3D module is needed. Each garment is a shell around the body with its own photo
- * projected onto the front; the back takes the garment's average colour. A preview, not a fit.
+ * view), so no native 3D module is needed. The shapes come from features/studio/figure.ts. Each garment
+ * has its own photo projected onto the front; the back takes its average colour. A preview, not a fit.
  */
 import React, { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { isolate } from '../features/studio/cutout';
+import { bodySteps, garmentSteps, topEase, type Steps, type Surface } from '../features/studio/figure';
 import type { BodyModel, Shape } from '../features/studio/models';
+import { inTurns, keep } from '../features/studio/turns';
 
 export interface WornItem {
   id: string;
@@ -18,6 +20,9 @@ export interface WornItem {
   color: string;
 }
 
+/** building: a shape is on its way; ready: the look is complete; failed: this phone cannot draw it. */
+export type FigureState = 'building' | 'ready' | 'failed';
+
 interface Props {
   body: BodyModel;
   items: WornItem[];
@@ -25,8 +30,7 @@ interface Props {
   angle: number;
   /** Bumped on every angle button press, so the same angle applies again after a drag. */
   turn?: number;
-  /** Called if the web view cannot draw 3D. */
-  onFail?: () => Promise<void>;
+  onState?: (state: FigureState) => Promise<void>;
   skin: string;
   dom?: import('expo/dom').DOMProps;
 }
@@ -36,127 +40,67 @@ interface Look {
   color: THREE.Color;
 }
 
-const DEPTH = 0.68; // bodies are wider than they are deep
-const LAYER: Partial<Record<Shape, number>> = { trousers: 1, shorts: 1, skirt: 2, tank: 2, tee: 3, dress: 3, gown: 3, jumpsuit: 2, kurtaSet: 3, kurta: 3, shirt: 4, vest: 5, jacket: 6, coat: 7 };
-
-/** Body half-width at a height given as a fraction of total height (feet at 0). */
-function widthAt(b: BodyModel, f: number): number {
-  const points: [number, number][] = [[0.47, b.hip * 0.82], [0.52, b.hip], [0.62, b.waist], [0.72, b.chest], [0.8, b.shoulder * 0.92], [0.835, b.shoulder * 0.45], [0.85, 0.045]];
-  if (f <= points[0]![0]) return points[0]![1];
-  for (let i = 1; i < points.length; i++) {
-    const [y1, r1] = points[i]!;
-    const [y0, r0] = points[i - 1]!;
-    if (f <= y1) return r0 + ((r1 - r0) * (f - y0)) / (y1 - y0);
-  }
-  return 0.045;
+function toGeometry(s: Surface) {
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(s.position, 3));
+  g.setAttribute('normal', new THREE.BufferAttribute(s.normal, 3));
+  g.setAttribute('color', new THREE.BufferAttribute(s.color, 3));
+  g.setAttribute('uv', new THREE.BufferAttribute(s.uv, 2));
+  return g.setIndex(new THREE.BufferAttribute(s.index, 1));
 }
 
-/** A surface of revolution between two heights; `flare` widens it towards the hem for skirts. */
-function shell(b: BodyModel, from: number, to: number, ease: number, flare: number, start: number, length: number) {
-  const points: THREE.Vector2[] = [];
-  for (let i = 0; i <= 24; i++) {
-    const f = from + ((to - from) * i) / 24;
-    let r = widthAt(b, f) + ease;
-    if (flare && f < 0.54) r = Math.max(r, b.hip + ease + (flare * (0.54 - f)) / 0.54);
-    points.push(new THREE.Vector2(r, f * b.height));
+/** Cloth that shows the photo where it faces forward and fades to the plain colour round the sides. */
+function clothMaterial({ map, color }: Look) {
+  const material = new THREE.MeshStandardMaterial({ map, color: map ? 0xffffff : color, roughness: 0.9, vertexColors: true });
+  if (map) {
+    material.onBeforeCompile = (shader) => {
+      shader.uniforms.backColor = { value: color };
+      shader.vertexShader = `varying float vFront;\n${shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvFront = normal.z;')}`;
+      shader.fragmentShader = `uniform vec3 backColor;\nvarying float vFront;\n${shader.fragmentShader.replace(
+        '#include <map_fragment>',
+        '#include <map_fragment>\ndiffuseColor.rgb = mix(backColor, diffuseColor.rgb, smoothstep(-0.15, 0.15, vFront));',
+      )}`;
+    };
   }
-  return new THREE.LatheGeometry(points, 32, start, length).scale(1, 1, DEPTH);
+  return material;
 }
 
-/** A tapered tube from `top` down to `bottom`. */
-function tube(top: THREE.Vector3, bottom: THREE.Vector3, rTop: number, rBottom: number, start: number, length: number) {
-  const axis = top.clone().sub(bottom);
-  const g = new THREE.CylinderGeometry(rTop, rBottom, axis.length(), 20, 1, true, start, length);
-  g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), axis.normalize()));
-  const mid = top.clone().add(bottom).multiplyScalar(0.5);
-  return g.translate(mid.x, mid.y, mid.z);
+/** A pale round stand with a painted contact shadow: far cheaper than a real one. */
+function stand() {
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 256;
+  const ctx = canvas.getContext('2d')!;
+  const blot = (x: number, y: number, rx: number, ry: number, alpha: number) => {
+    ctx.setTransform(rx, 0, 0, ry, x, y);
+    const soft = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
+    soft.addColorStop(0, `rgba(30,24,54,${alpha})`);
+    soft.addColorStop(0.5, `rgba(30,24,54,${alpha * 0.45})`);
+    soft.addColorStop(1, 'rgba(30,24,54,0)');
+    ctx.fillStyle = soft;
+    ctx.fillRect(-1, -1, 2, 2);
+  };
+  blot(128, 132, 118, 96, 0.4);
+  blot(103, 140, 30, 48, 0.5);
+  blot(153, 140, 30, 48, 0.5);
+  const map = new THREE.CanvasTexture(canvas);
+  map.colorSpace = THREE.SRGBColorSpace;
+  const group = new THREE.Group();
+  group.add(new THREE.Mesh(new THREE.CylinderGeometry(0.47, 0.48, 0.014, 64).translate(0, -0.014, 0), new THREE.MeshStandardMaterial({ color: 0xe6e2ef, roughness: 0.95 })));
+  group.add(new THREE.Mesh(new THREE.PlaneGeometry(0.88, 0.88).rotateX(-Math.PI / 2).translate(0, -0.0055, 0), new THREE.MeshBasicMaterial({ map, transparent: true, depthWrite: false })));
+  return group;
 }
 
-const arm = (b: BodyModel, side: number) => ({
-  top: new THREE.Vector3(side * b.shoulder * 0.9, b.height * 0.8, 0),
-  bottom: new THREE.Vector3(side * (b.shoulder + 0.09), b.height * 0.47, 0),
-  r: 0.036 + b.chest * 0.08,
-});
-const leg = (b: BodyModel, side: number) => ({
-  top: new THREE.Vector3(side * b.hip * 0.48, b.height * 0.51, 0),
-  bottom: new THREE.Vector3(side * b.hip * 0.5, b.height * 0.045, 0),
-  r: b.thigh,
-});
+/** Shapes and photos kept for reuse. One in use may be let go of: three.js then uploads it again. */
+const KEPT_SHAPES = 24, KEPT_LOOKS = 12;
 
-/** The pieces of one garment, built for one half (front or back) of the body. */
-function garment(shape: Shape, b: BodyModel, start: number, length: number): THREE.BufferGeometry[] {
-  const h = b.height;
-  const ease = 0.006 + (LAYER[shape] ?? 1) * 0.004;
-  const torso = (from: number, to: number, flare = 0) => shell(b, from, to, ease, flare, start, length);
-  // A sphere's angles start a quarter turn away from a cylinder's.
-  const ball = (r: number) => new THREE.SphereGeometry(r, 20, 14, start + Math.PI / 2, length);
-  const sleeves = (part: number) =>
-    [-1, 1].flatMap((s) => {
-      const a = arm(b, s);
-      const end = a.top.clone().lerp(a.bottom, part);
-      // The cap covers the shoulder joint.
-      return [tube(a.top, end, a.r + ease, a.r * (1 - 0.35 * part) + ease, start, length), ball(a.r + ease).translate(a.top.x, a.top.y, 0)];
-    });
-  const legs = (part: number) =>
-    [-1, 1].map((s) => {
-      const l = leg(b, s);
-      const end = l.top.clone().lerp(l.bottom, part);
-      return tube(l.top, end, l.r + ease, l.r * (1 - 0.5 * part) + ease, start, length);
-    });
-  switch (shape) {
-    case 'tank': return [torso(0.56, 0.8)];
-    case 'tee': return [torso(0.53, 0.845), ...sleeves(0.36)];
-    case 'shirt': return [torso(0.52, 0.845), ...sleeves(0.95)];
-    case 'vest': return [torso(0.53, 0.82)];
-    case 'jacket': return [torso(0.52, 0.845), ...sleeves(0.97)];
-    case 'coat': return [torso(0.3, 0.845, 0.07), ...sleeves(0.98)];
-    case 'trousers': return [torso(0.47, 0.62), ...legs(1)];
-    case 'shorts': return [torso(0.47, 0.62), ...legs(0.45)];
-    case 'skirt': return [torso(0.3, 0.63, 0.13)];
-    case 'dress': return [torso(0.3, 0.82, 0.13)];
-    case 'gown': return [torso(0.05, 0.82, 0.22), ...sleeves(0.3)];
-    case 'kurta': return [torso(0.3, 0.845, 0.05), ...sleeves(0.95)];
-    case 'kurtaSet': return [torso(0.3, 0.845, 0.05), ...sleeves(0.95), ...legs(1)];
-    case 'jumpsuit': return [torso(0.47, 0.8), ...legs(1)];
-    case 'shoes':
-      return [-1, 1].map((s) => ball(0.06).scale(1, 0.75, 1.9).translate(leg(b, s).bottom.x, 0.045, 0.045));
-    case 'hat':
-      return [
-        new THREE.CylinderGeometry(h * 0.052, h * 0.058, h * 0.045, 28, 1, false, start, length).translate(0, h * 0.975, 0),
-        new THREE.CylinderGeometry(h * 0.085, h * 0.085, 0.008, 28, 1, false, start, length).translate(0, h * 0.953, 0),
-      ];
-    case 'bag':
-      return [new THREE.CylinderGeometry(0.11, 0.13, 0.2, 24, 1, false, start, length).scale(1, 1, 0.45).translate(b.shoulder + 0.17, h * 0.4, 0)];
-    case 'belt': return [shell(b, 0.595, 0.62, 0.04, 0, start, length)];
-    case 'scarf': return [new THREE.TorusGeometry(0.075, 0.028, 12, 40).rotateX(Math.PI / 2).translate(0, h * 0.835, 0)];
-  }
-}
-
-/** Lay the photo flat across everything in front, as if it were projected from the viewer. */
-function project(parts: THREE.BufferGeometry[]) {
-  const box = new THREE.Box3();
-  for (const g of parts) {
-    g.computeBoundingBox();
-    box.union(g.boundingBox!);
-  }
-  const size = box.getSize(new THREE.Vector3());
-  for (const g of parts) {
-    const pos = g.getAttribute('position');
-    const uv = g.getAttribute('uv');
-    for (let i = 0; i < pos.count; i++) uv.setXY(i, (pos.getX(i) - box.min.x) / size.x, (pos.getY(i) - box.min.y) / size.y);
-  }
-}
+/** Resolves after the browser has drawn a frame. */
+const painted = () => new Promise<void>((done) => requestAnimationFrame(() => setTimeout(done)));
 
 async function loadLook(item: WornItem): Promise<Look> {
-  const plain = { map: null, color: new THREE.Color(item.color) };
-  if (!item.photo) return plain;
+  if (!item.photo) return { map: null, color: new THREE.Color(item.color) };
   const img = new Image();
   img.src = item.photo;
-  try {
-    await img.decode();
-  } catch {
-    return plain;
-  }
+  await img.decode();
   const canvas = document.createElement('canvas');
   canvas.width = img.width;
   canvas.height = img.height;
@@ -164,6 +108,7 @@ async function loadLook(item: WornItem): Promise<Look> {
   ctx.drawImage(img, 0, 0);
   const data = ctx.getImageData(0, 0, img.width, img.height);
   const { average, box } = isolate(data.data, img.width, img.height);
+  if (box.width < 1) throw new Error('No garment left in the photo');
   ctx.putImageData(data, 0, 0);
   const cut = document.createElement('canvas');
   cut.width = box.width;
@@ -174,31 +119,22 @@ async function loadLook(item: WornItem): Promise<Look> {
   return { map, color: new THREE.Color(`rgb(${average.join(',')})`) };
 }
 
-function mannequin(b: BodyModel, skin: THREE.Material): THREE.Object3D {
-  const group = new THREE.Group();
-  const add = (g: THREE.BufferGeometry) => group.add(new THREE.Mesh(g, skin));
-  const h = b.height;
-  add(shell(b, 0.47, 0.85, 0, 0, 0, Math.PI * 2));
-  add(new THREE.CylinderGeometry(0.042, 0.05, h * 0.05, 20).translate(0, h * 0.865, 0));
-  add(new THREE.SphereGeometry(h * 0.058, 28, 20).scale(0.88, 1.12, 0.95).translate(0, h * 0.937, 0));
-  for (const s of [-1, 1]) {
-    const a = arm(b, s);
-    add(tube(a.top, a.bottom, a.r, a.r * 0.62, 0, Math.PI * 2));
-    add(new THREE.SphereGeometry(a.r, 16, 12).translate(a.top.x, a.top.y, 0));
-    add(new THREE.SphereGeometry(a.r * 0.75, 14, 10).scale(0.8, 1.4, 0.6).translate(a.bottom.x, a.bottom.y - a.r * 0.7, 0));
-    const l = leg(b, s);
-    add(tube(l.top, l.bottom, l.r, l.r * 0.45, 0, Math.PI * 2));
-    add(new THREE.SphereGeometry(0.045, 16, 12).scale(1, 0.7, 2).translate(l.bottom.x, 0.035, 0.04));
-  }
-  add(new THREE.CylinderGeometry(0.34, 0.36, 0.015, 48).translate(0, -0.008, 0));
-  return group;
-}
-
-export default function Mannequin3D({ body, items, angle, turn, onFail, skin }: Props) {
+export default function Mannequin3D({ body, items, angle, turn, onState, skin }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<{ renderer: THREE.WebGLRenderer; scene: THREE.Scene; camera: THREE.PerspectiveCamera; controls: OrbitControls; draw: () => void } | null>(null);
   const looks = useRef(new Map<string, Promise<Look>>());
+  const shapes = useRef(new Map<string, THREE.BufferGeometry>());
+  const jobs = useRef(new Map<string, Steps>());
+  const figure = useRef<THREE.Group | null>(null);
   const [failed, setFailed] = useState(false);
+  /** True once a body stands there; the opening turn waits for it. */
+  const [shown, setShown] = useState(false);
+  /** Counts how often Android took the graphics memory away and gave it back. */
+  const [restored, setRestored] = useState(0);
+  const tell = (state: FigureState) => {
+    setFailed(state === 'failed');
+    void onState?.(state);
+  };
 
   useEffect(() => {
     const el = host.current!;
@@ -206,18 +142,21 @@ export default function Mannequin3D({ body, items, angle, turn, onFail, skin }: 
     try {
       renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
     } catch {
-      setFailed(true);
-      void onFail?.();
+      tell('failed');
       return;
     }
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     el.appendChild(renderer.domElement);
     const scene = new THREE.Scene();
-    scene.add(new THREE.HemisphereLight(0xffffff, 0x8a8178, 2.4));
-    const sun = new THREE.DirectionalLight(0xffffff, 1.1);
+    scene.add(new THREE.HemisphereLight(0xffffff, 0xa39cb4, 1.5), stand());
     const camera = new THREE.PerspectiveCamera(30, 1, 0.1, 30);
-    camera.add(sun); // the light follows the viewer, so no side is left in the dark
-    sun.position.set(0.5, 0.6, 1);
+    // A large key light, a weaker one opposite and one behind for the outline. They follow the viewer,
+    // so no side is left in the dark.
+    for (const [x, y, z, strength] of [[-12, 16, 20, 1.6], [18, 2, 12, 0.6], [4, 12, -20, 0.7]] as const) {
+      const light = new THREE.DirectionalLight(0xffffff, strength);
+      light.position.set(x, y, z);
+      camera.add(light);
+    }
     scene.add(camera);
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enablePan = false;
@@ -233,12 +172,34 @@ export default function Mannequin3D({ body, items, angle, turn, onFail, skin }: 
       draw();
     };
     view.current = { renderer, scene, camera, controls, draw };
+    // Android may drop the drawing context, mostly while the app is in the background. three.js asks for
+    // it back; if it does not come while the user is looking, say so.
+    let waiting = 0;
+    const giveUp = () => {
+      if (document.hidden) waiting = window.setTimeout(giveUp, 4000);
+      else tell('failed');
+    };
+    renderer.domElement.addEventListener('webglcontextlost', () => {
+      window.clearTimeout(waiting);
+      waiting = window.setTimeout(giveUp, 4000);
+      tell('building');
+    });
+    renderer.domElement.addEventListener('webglcontextrestored', () => {
+      window.clearTimeout(waiting);
+      draw();
+      setRestored((n) => n + 1);
+    });
     resize();
     const observer = new ResizeObserver(resize);
     observer.observe(el);
     return () => {
+      window.clearTimeout(waiting);
       observer.disconnect();
       controls.dispose();
+      for (const g of shapes.current.values()) g.dispose();
+      shapes.current.clear();
+      jobs.current.clear();
+      figure.current = null;
       renderer.dispose();
       renderer.domElement.remove();
       view.current = null;
@@ -248,55 +209,122 @@ export default function Mannequin3D({ body, items, angle, turn, onFail, skin }: 
   useEffect(() => {
     const v = view.current;
     if (!v) return;
-    const a = (angle * Math.PI) / 180;
     const distance = 4.15; // fits the tall body wearing a hat
+    // Moving the camera makes the controls report a change, and that draws.
+    const place = (a: number, r: number) => {
+      v.camera.position.set(Math.sin(a) * r, 0.95, Math.cos(a) * r);
+      v.controls.update();
+    };
     v.controls.target.set(0, 0.95, 0);
-    v.camera.position.set(Math.sin(a) * distance, 0.95, Math.cos(a) * distance);
-    v.controls.update();
-    v.draw();
-  }, [angle, turn]);
+    const to = (angle * Math.PI) / 180;
+    if (!shown || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return place(to, distance);
+    // The first view is a full turn so the back is seen; later ones take the short way round.
+    const from = turn ? Math.atan2(v.camera.position.x, v.camera.position.z) : to - Math.PI * 2;
+    const delta = turn ? Math.atan2(Math.sin(to - from), Math.cos(to - from)) : to - from;
+    // Start from wherever the user has zoomed to.
+    const near = turn ? Math.hypot(v.camera.position.x, v.camera.position.z) : distance;
+    const duration = turn ? 550 : 1600;
+    let frame = 0;
+    let began = 0;
+    const step = (now: number) => {
+      began ||= now;
+      const p = Math.min(1, (now - began) / duration);
+      const eased = 1 - (1 - p) ** 3;
+      place(from + delta * eased, near + (distance - near) * eased);
+      if (p < 1) frame = requestAnimationFrame(step);
+    };
+    frame = requestAnimationFrame(step);
+    // A finger on the figure takes over from the animation.
+    const stop = () => cancelAnimationFrame(frame);
+    v.controls.addEventListener('start', stop);
+    return () => {
+      stop();
+      v.controls.removeEventListener('start', stop);
+    };
+  }, [angle, turn, shown]);
 
+  // Every native render sends new but equal props; only a real change may rebuild the figure.
+  const key = JSON.stringify([body.id, skin, items.map((i) => [i.id, i.shape, i.color, i.photo?.length])]);
   useEffect(() => {
     const v = view.current;
     if (!v) return;
     let current = true;
-    const group = new THREE.Group();
-    const skinMaterial = new THREE.MeshStandardMaterial({ color: skin, roughness: 0.85 });
-    group.add(mannequin(body, skinMaterial));
-    v.scene.add(group);
-    v.draw();
-    for (const item of items) {
-      const key = `${item.id}|${item.color}|${item.photo?.length ?? 0}`;
-      if (!looks.current.has(key)) looks.current.set(key, loadLook(item));
-      void looks.current.get(key)!.then((look) => {
-        if (!current) return;
-        const front = garment(item.shape, body, -Math.PI / 2, Math.PI);
-        const back = garment(item.shape, body, Math.PI / 2, Math.PI);
-        // A scarf is one closed ring: it has no halves.
-        if (item.shape === 'scarf') back.length = 0;
-        if (look.map) project(front);
-        const face = new THREE.MeshStandardMaterial({ map: look.map, color: look.map ? 0xffffff : look.color, roughness: 0.9, side: THREE.DoubleSide });
-        const rear = new THREE.MeshStandardMaterial({ color: look.color, roughness: 0.9, side: THREE.DoubleSide });
-        for (const g of front) group.add(new THREE.Mesh(g, face));
-        for (const g of back) group.add(new THREE.Mesh(g, rear));
-        v.draw();
-      });
-    }
+    const wanted = () => current && view.current === v;
+    const lookOf = (item: WornItem) => {
+      const id = `${item.id}|${item.color}|${item.photo?.length ?? 0}`;
+      // A photo that cannot be read leaves the garment its colour.
+      const look = looks.current.get(id) ?? loadLook(item).catch(() => ({ map: null, color: new THREE.Color(item.color) }));
+      return keep(looks.current, id, look, KEPT_LOOKS, (old) => void old.then(({ map }) => map?.dispose()));
+    };
+    const over = topEase(items.map((i) => i.shape));
+    const garments = items.map((item) => {
+      const round = item.shape === 'belt' || item.shape === 'scarf' ? over : 0;
+      return { name: `${body.id}|${item.shape}|${round}`, item, steps: () => garmentSteps(item.shape, body, over) };
+    });
+    const missing = (name: string) => !shapes.current.has(name);
+    // The body, then the garments that need no work, then one new garment after another.
+    const parts = [
+      { name: body.id, item: null, steps: () => bodySteps(body) },
+      ...garments.filter((g) => !missing(g.name)),
+      ...garments.filter((g) => missing(g.name)),
+    ];
+    // A build cut short by the next tap goes on where it stopped, unless its shape is no longer needed.
+    for (const name of jobs.current.keys()) if (!parts.some((p) => p.name === name)) jobs.current.delete(name);
+
+    // On the same body each piece appears as soon as it is ready. For another body the old figure stays
+    // until the new one is dressed, so nobody sees it undress.
+    const piecewise = !figure.current || figure.current.name === body.id;
+    const next = new THREE.Group();
+    next.name = body.id;
+    const show = () => {
+      const old = figure.current;
+      if (old !== next) {
+        if (old) v.scene.remove(old);
+        v.scene.add(next);
+        figure.current = next;
+      }
+      v.draw();
+      // After the draw: the new materials now hold the compiled shaders the old ones shared with them.
+      if (old && old !== next) for (const mesh of old.children) ((mesh as THREE.Mesh).material as THREE.Material).dispose();
+      setShown(true);
+    };
+
+    const dress = async () => {
+      for (const { name, item, steps } of parts) {
+        if (missing(name)) {
+          tell('building');
+          if (piecewise && next.children.length) show();
+          const job = jobs.current.get(name) ?? steps();
+          jobs.current.set(name, job);
+          // Longer turns while there is only the stand and nothing to drag.
+          const made = await inTurns(job, wanted, painted, figure.current ? 10 : 24);
+          if (!made) return;
+          jobs.current.delete(name);
+          shapes.current.set(name, toGeometry(made));
+        }
+        const geometry = keep(shapes.current, name, shapes.current.get(name)!, KEPT_SHAPES, (old) => old.dispose());
+        const look = item && (await lookOf(item));
+        const mesh = new THREE.Mesh(geometry, look ? clothMaterial(look) : new THREE.MeshStandardMaterial({ color: skin, roughness: 0.72, vertexColors: true }));
+        // Compiling a shader takes long on a phone; this lets it happen beside the drawing.
+        await v.renderer.compileAsync(mesh, v.camera, v.scene);
+        if (!wanted()) return;
+        next.add(mesh);
+      }
+      show();
+      tell('ready');
+    };
+    dress().catch(() => {
+      // Without a context everything fails, and its return starts this again.
+      if (wanted() && !v.renderer.getContext().isContextLost()) tell('failed');
+    });
     return () => {
       current = false;
-      v.scene.remove(group);
-      group.traverse((o) => {
-        if (o instanceof THREE.Mesh) {
-          o.geometry.dispose();
-          (o.material as THREE.Material).dispose();
-        }
-      });
     };
-  }, [body, items, skin]);
+  }, [key, restored]);
 
   return (
     <div ref={host} style={{ width: '100%', height: '100vh', minHeight: 320, overflow: 'hidden', touchAction: 'none', font: '14px sans-serif', color: '#8a8178' }}>
-      {failed ? <p style={{ padding: 16, textAlign: 'center' }}>This phone cannot draw 3D here. The rest of the app is unaffected.</p> : null}
+      {failed ? <p style={{ position: 'absolute', top: 0, left: 0, right: 0, padding: 16, textAlign: 'center' }}>The 3D view could not be drawn. The rest of the app is unaffected.</p> : null}
     </div>
   );
 }

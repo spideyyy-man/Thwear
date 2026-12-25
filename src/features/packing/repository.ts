@@ -17,6 +17,7 @@ export interface PackingItem {
   image_path: string | null;
   available: boolean;
   in_laundry: boolean;
+  pattern: string | null;
 }
 
 const LIST_COLUMNS = `
@@ -36,6 +37,7 @@ interface ItemRow {
   image_path: string | null;
   available: number;
   in_laundry: number;
+  pattern: string | null;
 }
 
 /**
@@ -55,7 +57,8 @@ export class PackingRepository {
     if (!list) return null;
     // Ordered like a packing list reads: by category, then name, so tops sit together.
     const rows = await this.db.getAllAsync<ItemRow>(
-      `SELECT i.garment_id, i.packed, g.name, g.color, g.class_id, g.image_path, g.available, g.in_laundry
+      `SELECT i.garment_id, i.packed, g.name, g.color, g.class_id, g.image_path, g.available, g.in_laundry,
+              (SELECT a.value FROM garment_attributes a WHERE a.garment_id = g.id AND a.key = 'pattern') AS pattern
          FROM packing_list_items i
          JOIN garments g ON g.id = i.garment_id
         WHERE i.list_id = ? AND g.retired_at IS NULL
@@ -73,6 +76,7 @@ export class PackingRepository {
         image_path: r.image_path,
         available: r.available === 1,
         in_laundry: r.in_laundry === 1,
+        pattern: r.pattern,
       })),
     };
   }

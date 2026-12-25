@@ -88,15 +88,16 @@
   built in cache with a UTF-8 BOM so Excel shows accents, then copied to the user-picked folder with the
   shared `copyFileInChunks` (backup and export now use the same 1 MB copy). Nothing is written when the
   closet or log is empty, and canceling the picker is a no-op, not an error.
-- **Sharing is text, not the photo; the trip reminder is a row, not a notification.** Both the final
-  roadmap items ship without a new dependency. `Share.share` from React Native is built in and shares
-  text only, so `outfitShareText` (name, `Occasion: …`, one `- <label>` per garment, `Shared from
-  thwear`) is the whole payload; the photo never leaves the phone and `shareItemLabel` adds the colour
-  only when the label is a name so it is not repeated. The reminder is `tripReminder(lists, today, 14)`
-  on Home: nearest list with a start date starting within two weeks or under way, not fully packed,
-  rendered as `Pack for <name>` / `<when> · <progress>`. A finished or fully packed trip is silent;
-  an undated list never reminds. A real home-screen widget and image sharing need a native module and
-  an installable build, so both stay blocked (documented, not faked).
+- **An outfit is shared as text or as one picture; the trip reminder is a row, not a notification.**
+  `outfitShareText` (name, `Occasion: …`, one `- <label>` per garment, `Shared from thwear`) goes through
+  React Native's `Share.share`. The picture is drawn on the phone in a DOM component, written to the
+  thumbnail folder in the cache and handed to `expo-sharing`. The reminder is
+  `tripReminder(lists, today, 14)` on Home: the nearest list with a start date within two weeks or under
+  way that is not fully packed. A finished or fully packed trip is silent; an undated list never reminds.
+- **Photo copies in the cache go only with "Delete all data".** expo-camera, expo-image-picker and
+  expo-image-manipulator leave full copies in `Camera`, `ImagePicker` and `ImageManipulator`; the image
+  loader keeps smaller ones. `ImageService.deleteAll` empties them all. They are not emptied at startup,
+  because a photo taken just before Android closed the app waits there to be recovered.
 - **Paths stay absolute in the database** and are re-pointed at startup if the documents folder moves.
   Backups store relative asset names.
 - **Own stored-only ZIP** (`features/backup/zip.ts`) instead of a dependency: random access, CRC check.
@@ -113,7 +114,7 @@
   special outcomes 900/901/902 so old data stays editable.
 - **Dropped unused runtime dependency.** `query-string` was a direct runtime dependency imported nowhere;
   it was the sole source of both high advisories (`decode-uri-component`). Removed, not replaced. The
-  remaining 22 moderate advisories are dev/build tooling (`jest`, `babel`, `@expo/fingerprint` →
+  remaining moderate advisories recorded then are dev/build tooling (`jest`, `babel`, `@expo/fingerprint` →
   `minimatch`); `npm audit fix --force` would downgrade Expo to 52, so it is not run.
 - **Home accessibility.** Empty state and getting-started guide are not shown together (the empty state
   already leads with the same first steps). `link()` cards carry an explicit `accessibilityLabel` and
@@ -121,11 +122,11 @@
   between them.
 - **Scale check measures the median of three warm samples** against the same < 1 s budget, so an
   unrelated machine-wide stall does not fail a check that the operation itself is fast.
-- **`android.package` is `com.wardrobeos.app`.** iOS `bundleIdentifier` matches. There is no `eas.json`
-  yet, which is the real packaging gap.
+- **`android.package` is `com.wardrobeos.app`.** iOS `bundleIdentifier` matches. There is no `eas.json`:
+  packages are built locally, as described in `BUILDING_ANDROID.md`.
 - **`expo-file-system/legacy`** is imported deliberately; SDK 58 moved the API.
-- **One editorial design system.** The look is a printed lookbook: warm paper, ink, serif headings and
-  square edges. `src/theme` owns every colour, type size (with line height) and spacing step, plus the
+- **One editorial design system.** The look is cool neutrals with one violet accent, Fraunces
+  headlines and soft corners. `src/theme` owns every colour, type size (with line height) and spacing step, plus the
   `numeric` tabular-numeral style for stats; `src/components/ui.tsx` owns every surface, rule, chip,
   field and button. Depth is a hairline border, never a shadow. Content inside a surface is divided by
   `Rule` (the `rule` token), not by nested cards. Controls sitting over a photo or the camera preview use

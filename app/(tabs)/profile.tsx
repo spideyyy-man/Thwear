@@ -1,10 +1,13 @@
 import React, { useCallback, useState } from 'react';
-import { Alert, Switch, View } from 'react-native';
+import { ActivityIndicator, Alert, Modal, Switch, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import Constants from 'expo-constants';
+import { FadeIn } from '../../src/components/motion';
+import { clearSample, loadSample } from '../../src/features/sample/device';
+import { hasSample } from '../../src/features/sample/sample';
 import { useDb } from '../../src/providers/DatabaseProvider';
-import { AppText, Button, Card, Chip, LoadingView, Rule, Screen, ScreenHeader, SectionHeader } from '../../src/components/ui';
-import { LoadError, confirmDestructive, useAction, useLoad } from '../../src/components/screen-helpers';
+import { ActionRow, AppText, Button, Card, Chip, LoadingView, Rule, Screen, ScreenHeader, SectionHeader } from '../../src/components/ui';
+import { LoadError, confirmDestructive, dataChanged, errorText, useAction, useLoad } from '../../src/components/screen-helpers';
 import { APPEARANCES, applyAppearance, numeric, spacing, useTheme } from '../../src/theme';
 import { addFromBackup, exportBackup, openBackup, pickBackup, replaceWithBackup } from '../../src/features/backup/device';
 import { exportCsv, type ExportKind } from '../../src/features/export/device';
@@ -13,6 +16,7 @@ import { PasswordModal } from '../../src/components/PasswordModal';
 import { useUndo } from '../../src/components/Undo';
 import { AUTO_LAUNDRY } from '../../src/features/garments/laundry';
 import { clearUserData } from '../../src/features/backup/backup';
+import { clearCapturedPhotos } from '../../src/features/ingestion/cameraBuffer';
 import { ImageService } from '../../src/services/images';
 
 function formatBytes(n: number): string {
@@ -28,15 +32,17 @@ const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 export default function ProfileScreen() {
   const t = useTheme();
   const router = useRouter();
-  const { db, prefs, garments, ingestion, outfits } = useDb();
+  const { db, prefs, garments, ingestion, outfits, planner } = useDb();
   const { busy, run } = useAction();
   const undo = useUndo();
   const [choosingPassword, setChoosingPassword] = useState(false);
-  const [unlocking, setUnlocking] = useState<BackupFile | null>(null);
+  const [unlocking, setUnlocking] = useState<{ file: BackupFile; error?: string } | null>(null);
+  /** What the whole app is waiting for: nothing else may write while the data is being swapped. */
+  const [working, setWorking] = useState<string | null>(null);
   const version = (Constants.expoConfig?.version as string | undefined) ?? '1.0.0';
 
   const fetcher = useCallback(async () => {
-    const [lastBackup, appearance, pref, laundry, imported, owned, g, i, o, schema] = await Promise.all([
+    const [lastBackup, appearance, pref, laundry, imported, owned, g, i, o, schema, sampled] = await Promise.all([
       prefs.get('last_backup_at'),
       prefs.get('appearance'),
       prefs.get('confirm_imports'),
@@ -47,13 +53,24 @@ export default function ProfileScreen() {
       ingestion.count(),
       outfits.count(),
       db.getFirstAsync<{ user_version: number }>('PRAGMA user_version'),
+      hasSample(db),
     ]);
-    return { lastBackup, appearance: appearance ?? 'system', confirmImports: pref !== 'false', autoLaundry: laundry === 'true', imported, owned, garments: g, photos: i, outfits: o, schema: schema?.user_version ?? 0 };
+    return { lastBackup, appearance: appearance ?? 'system', confirmImports: pref !== 'false', autoLaundry: laundry === 'true', imported, owned, garments: g, photos: i, outfits: o, schema: schema?.user_version ?? 0, sampled };
   }, [db, prefs, garments, ingestion, outfits]);
   const { data, error, reload } = useLoad(fetcher);
 
   if (error) return <Screen><LoadError message={error} onRetry={reload} /></Screen>;
   if (!data) return <LoadingView />;
+
+  const blocking = async <T,>(message: string, action: () => Promise<T>): Promise<T> => {
+    setWorking(message);
+    try {
+      return await action();
+    } finally {
+      setWorking(null);
+      dataChanged();
+    }
+  };
 
   const backUp = (password: string) =>
     run(async () => {
@@ -74,7 +91,18 @@ export default function ProfileScreen() {
   /** Show what is in the file and let the user choose how to bring it in. */
   const preview = (file: BackupFile, password: string) =>
     run(async () => {
-      const manifest = await openBackup(file, password);
+      let manifest;
+      try {
+        manifest = await openBackup(file, password);
+      } catch (e) {
+        if (!password) {
+          discard(file);
+          throw e;
+        }
+        // Most likely a typing slip: ask again for the same file.
+        setUnlocking({ file, error: errorText(e) });
+        return;
+      }
       const summary =
         `Made ${new Date(manifest.exportedAt).toLocaleString()}\n` +
         `${plural(manifest.counts.garments ?? 0, 'garment')}, ${plural(manifest.counts.outfits ?? 0, 'outfit')}, ${plural(manifest.assets.length, 'photo')}\n\n` +
@@ -91,6 +119,7 @@ export default function ProfileScreen() {
               `${plural(data.garments, 'garment')} and ${plural(data.outfits, 'outfit')} now in the app will be removed.`,
               'Replace',
               () => void replace(file, password),
+              () => discard(file),
             ),
         },
       ]);
@@ -99,20 +128,24 @@ export default function ProfileScreen() {
   const add = (file: BackupFile, password: string) =>
     run(async () => {
       undo.flush();
-      const added = await addFromBackup(db, file, password);
-      reload();
+      const added = await blocking('Adding from your backup', async () => {
+        // Whatever is already here wins, so made-up days and clothes would keep the real ones out.
+        if (await hasSample(db)) await clearSample(repos);
+        return addFromBackup(db, file, password);
+      });
       const lists = added.packingLists > 0 ? `, ${plural(added.packingLists, 'packing list')}` : '';
-      Alert.alert('Added', `${plural(added.garments, 'garment')}, ${plural(added.outfits, 'outfit')}, ${plural(added.wears, 'wear record')}${lists}.`);
-    }, 'Restore failed — your data was not changed');
+      Alert.alert('Added', `${plural(added.garments, 'garment')}, ${plural(added.outfits, 'outfit')}, ${plural(added.wears, 'wear record')}${lists}.${data.sampled ? '\n\nThe sample clothes were taken out first.' : ''}`);
+    }, 'Could not add the backup. Your own records were not changed');
 
   const replace = (file: BackupFile, password: string) =>
     run(async () => {
       // A pending undo must not put old records into the restored data.
       undo.flush();
-      const manifest = await replaceWithBackup(db, file, password);
-      await prefs.set('last_backup_at', manifest.exportedAt);
-      applyAppearance(await prefs.get('appearance'));
-      reload();
+      await blocking('Restoring your backup', async () => {
+        const manifest = await replaceWithBackup(db, file, password);
+        await prefs.set('last_backup_at', manifest.exportedAt);
+        applyAppearance(await prefs.get('appearance'));
+      });
       Alert.alert('Restored', 'Your wardrobe was restored from the backup.');
     }, 'Restore failed — your data was not changed');
 
@@ -120,7 +153,7 @@ export default function ProfileScreen() {
     run(async () => {
       const picked = await pickBackup();
       if (!picked) return;
-      if (picked.encrypted) setUnlocking(picked.file);
+      if (picked.encrypted) setUnlocking({ file: picked.file });
       // Let this action finish before starting the next one: only one runs at a time.
       else setTimeout(() => void preview(picked.file, ''), 0);
     }, 'Can’t use that file');
@@ -139,15 +172,41 @@ export default function ProfileScreen() {
       Alert.alert('Export saved', `${saved.name}\n${plural(saved.rows, noun)}.`);
     }, 'Export failed');
 
+  const repos = { db, garments, outfits, planner };
+  const addSample = () =>
+    void run(async () => {
+      // A pending delete could be of these same clothes: finish it before adding them again.
+      undo.flush();
+      await loadSample(repos);
+      reload();
+      Alert.alert('Sample clothes added');
+    }, 'Could not add the sample');
+  const removeSample = () =>
+    confirmDestructive(
+      'Remove sample clothes?',
+      'The sample clothes, outfits, days and plans go. Anything you changed, and clothes you use in your own outfits, days, plans or packing lists, stay.',
+      'Remove',
+      () =>
+        void run(async () => {
+          undo.flush();
+          const kept = await clearSample(repos);
+          reload();
+          Alert.alert('Sample clothes removed', kept ? 'Some stayed because you changed them or use them in your own records.' : undefined);
+        }, 'Could not remove the sample'),
+    );
+
   const wipe = () =>
     confirmDestructive('Delete all data?', 'Every garment, photo, outfit, plan and wear record on this device. Back up first if you may want them.', 'Continue', () =>
       confirmDestructive('This cannot be undone', 'Delete everything now?', 'Delete everything', () =>
         void run(async () => {
           undo.flush();
-          await db.withTransactionAsync(() => clearUserData(db));
-          await ImageService.deleteAll();
-          applyAppearance(null);
-          reload();
+          await blocking('Deleting everything', async () => {
+            await db.withTransactionAsync(() => clearUserData(db));
+            applyAppearance(null);
+            // Shots waiting to be imported point at files that go next.
+            clearCapturedPhotos();
+            await ImageService.deleteAll();
+          });
         }, 'Could not delete'),
       ),
     );
@@ -156,16 +215,13 @@ export default function ProfileScreen() {
     <Screen scroll>
       <ScreenHeader rule title="Profile" />
 
-      <Card style={{ paddingVertical: spacing.lg, gap: spacing.md }}>
-        <SectionHeader title="Backup" />
-        <AppText variant="caption" color={t.muted}>
-          Your data exists only on this device. A backup is one file with your records and photos, saved wherever you choose.
-        </AppText>
-        <Rule />
-        <AppText variant="label" color={backup.due ? t.warn : t.text}>{backup.label}</AppText>
-        <Button title="Back up now" onPress={() => setChoosingPassword(true)} loading={busy} />
-        <Button title="Restore from backup" variant="secondary" onPress={() => void restore()} disabled={busy} />
-      </Card>
+      <Section index={0} title="Backup" note="Your data exists only on this device. A backup is one file with your records and photos, saved wherever you choose.">
+        <View style={{ paddingHorizontal: spacing.lg, paddingBottom: spacing.sm, gap: spacing.md }}>
+          <AppText variant="label" color={backup.due ? t.warn : t.text}>{backup.label}</AppText>
+          <Button title="Back up now" onPress={() => setChoosingPassword(true)} loading={busy} />
+        </View>
+        <ActionRow icon="refresh-outline" title="Restore from backup" onPress={() => void restore()} disabled={busy} last />
+      </Section>
 
       <PasswordModal
         visible={choosingPassword}
@@ -179,44 +235,42 @@ export default function ProfileScreen() {
       <PasswordModal
         visible={unlocking != null}
         choosing={false}
+        error={unlocking?.error}
         onClose={() => {
-          if (unlocking) discard(unlocking);
+          if (unlocking) discard(unlocking.file);
           setUnlocking(null);
         }}
         onSubmit={(password) => {
-          const file = unlocking;
+          const file = unlocking?.file;
           setUnlocking(null);
           if (file) void preview(file, password);
         }}
       />
 
-      <Card style={{ paddingVertical: spacing.lg, gap: spacing.md }}>
-        <SectionHeader title="Export" />
-        <AppText variant="caption" color={t.muted}>
-          A spreadsheet you can open anywhere. Only the records are written — photos stay on this device.
-        </AppText>
-        <Rule />
-        <Button
-          title="Export garments (CSV)"
-          variant="secondary"
-          onPress={() => void exportSheet('garments')}
-          disabled={busy}
-        />
-        <Button
-          title="Export wear log (CSV)"
-          variant="secondary"
-          onPress={() => void exportSheet('wears')}
-          disabled={busy}
-        />
-      </Card>
+      {/* No way to close it: the wardrobe is half way between two states until the work ends. */}
+      <Modal visible={working != null} transparent animationType="none" onRequestClose={() => {}}>
+        <View style={{ flex: 1, backgroundColor: t.scrim, justifyContent: 'center', padding: spacing.xl }}>
+          <Card style={{ alignItems: 'center', gap: spacing.md }}>
+            <ActivityIndicator size="large" color={t.accent} />
+            <View accessible accessibilityLiveRegion="polite" style={{ gap: spacing.xs }}>
+              <AppText variant="heading" style={{ textAlign: 'center' }}>{working}</AppText>
+              <AppText variant="body" color={t.muted} style={{ textAlign: 'center' }}>Keep the app open until this is done.</AppText>
+            </View>
+          </Card>
+        </View>
+      </Modal>
 
-      <Card style={{ paddingVertical: spacing.lg, gap: spacing.md }}>
-        <SectionHeader title="Wardrobe" />
-        <Rule />
-        <Button title="Insights" variant="secondary" onPress={() => router.push('/insights')} />
-        <Button title="Imported photos" variant="secondary" onPress={() => router.push('/ingest/history')} />
-      </Card>
+      <Section index={1} title="Export" note="A spreadsheet you can open anywhere. Only the records are written. Photos stay on this device.">
+        <ActionRow icon="shirt-outline" title="Export garments (CSV)" onPress={() => void exportSheet('garments')} disabled={busy} />
+        <ActionRow icon="calendar-outline" title="Export wear log (CSV)" onPress={() => void exportSheet('wears')} disabled={busy} last />
+      </Section>
 
+      <Section index={2} title="Wardrobe">
+        <ActionRow icon="bar-chart-outline" title="Insights" onPress={() => router.push('/insights')} />
+        <ActionRow icon="images-outline" title="Imported photos" onPress={() => router.push('/ingest/history')} last />
+      </Section>
+
+      <FadeIn index={3}>
       <Card style={{ paddingVertical: spacing.lg }}>
         <SectionHeader title="Preferences" />
         <Rule style={{ marginTop: spacing.sm }} />
@@ -246,7 +300,7 @@ export default function ProfileScreen() {
               await prefs.set('confirm_imports', String(v));
               reload();
             }, 'Could not save the preference')}
-            trackColor={{ true: t.accent, false: t.border }}
+            trackColor={{ true: t.accent, false: t.controlBorder }}
           />
         </View>
         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: spacing.md }}>
@@ -261,11 +315,18 @@ export default function ProfileScreen() {
               await prefs.set(AUTO_LAUNDRY, String(v));
               reload();
             }, 'Could not save the preference')}
-            trackColor={{ true: t.accent, false: t.border }}
+            trackColor={{ true: t.accent, false: t.controlBorder }}
           />
         </View>
       </Card>
+      </FadeIn>
 
+      <Section index={4} title="Sample wardrobe" note="A dozen made-up clothes, with outfits and days, to try the app with. You can take them out again.">
+        <ActionRow icon="add-circle-outline" title="Add sample clothes" onPress={addSample} disabled={busy} last={!data.sampled} />
+        {data.sampled ? <ActionRow icon="remove-circle-outline" title="Remove sample clothes" onPress={removeSample} disabled={busy} last /> : null}
+      </Section>
+
+      <FadeIn index={5}>
       <Card style={{ paddingVertical: spacing.lg }}>
         <SectionHeader title="Storage" />
         <Rule style={{ marginTop: spacing.sm }} />
@@ -274,23 +335,19 @@ export default function ProfileScreen() {
         <Row label="Garments" value={String(data.garments)} />
         <Row label="Outfits" value={String(data.outfits)} last />
       </Card>
+      </FadeIn>
 
-      <Card style={{ paddingVertical: spacing.lg, gap: spacing.md }}>
-        <SectionHeader title="Privacy" />
-        <Rule />
-        <AppText variant="body" color={t.muted}>
-          No account, no cloud, no tracking. Photos and records stay on this device unless you export them yourself.
-        </AppText>
+      <Section index={6} title="About" note="No account, no cloud, no tracking. Photos and records stay on this device unless you export them yourself.">
+        <View style={{ paddingHorizontal: spacing.lg }}>
+          <Row label="Version" value={version} />
+          <Row label="Database schema" value={`v${data.schema}`} />
+        </View>
+        <ActionRow icon="shield-checkmark-outline" title="Privacy and licences" onPress={() => router.push('/about')} last />
+      </Section>
+
+      <Card padded={false}>
+        <ActionRow icon="trash-outline" title="Delete all data" tone="danger" onPress={wipe} disabled={busy} last />
       </Card>
-
-      <Card style={{ paddingVertical: spacing.lg }}>
-        <SectionHeader title="About" />
-        <Rule style={{ marginTop: spacing.sm }} />
-        <Row label="Version" value={version} />
-        <Row label="Database schema" value={`v${data.schema}`} last />
-      </Card>
-
-      <Button title="Delete all data" variant="danger" onPress={wipe} disabled={busy} />
     </Screen>
   );
 }
@@ -305,5 +362,21 @@ function Row({ label, value, last = false }: { label: string; value: string; las
       </View>
       {last ? null : <Rule />}
     </View>
+  );
+}
+
+/** A titled card whose rows run to its edges. */
+function Section({ index, title, note, children }: { index: number; title: string; note?: string; children: React.ReactNode }) {
+  const t = useTheme();
+  return (
+    <FadeIn index={index}>
+      <Card padded={false} style={{ paddingTop: spacing.lg, gap: spacing.sm }}>
+        <View style={{ paddingHorizontal: spacing.lg, gap: spacing.sm }}>
+          <SectionHeader title={title} />
+          {note ? <AppText variant="caption" color={t.muted}>{note}</AppText> : null}
+        </View>
+        <View>{children}</View>
+      </Card>
+    </FadeIn>
   );
 }

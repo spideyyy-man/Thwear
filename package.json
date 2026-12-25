@@ -1,6 +1,6 @@
 {
   "name": "wardrobe-os-mobile",
-  "version": "1.2.0",
+  "version": "1.4.0",
   "private": true,
   "main": "expo-router/entry",
   "scripts": {
@@ -9,7 +9,7 @@
     "ios": "expo start --ios",
     "web": "expo start --web",
     "typecheck": "tsc --noEmit",
-    "test": "node --experimental-sqlite --import tsx test/run.ts && node --experimental-sqlite --import tsx test/features.ts",
+    "test": "node --experimental-sqlite --import tsx test/run.ts && node --experimental-sqlite --import tsx test/features.ts && node --experimental-sqlite --import tsx test/checks/run.ts",
     "test:screens": "node --experimental-sqlite node_modules/jest/bin/jest.js --runInBand --forceExit"
   },
   "dependencies": {
@@ -31,6 +31,7 @@
     "expo-image-picker": "~58.0.10",
     "expo-linking": "~58.0.17",
     "expo-router": "~58.0.34",
+    "expo-sharing": "~58.0.25",
     "expo-splash-screen": "~58.0.15",
     "expo-sqlite": "~58.0.18",
     "expo-status-bar": "~58.0.5",
@@ -59,5 +60,14 @@
       "<rootDir>/test/screens/**/*.test.tsx"
     ],
     "testTimeout": 60000
+  },
+  "expo": {
+    "autolinking": {
+      "android": {
+        "buildFromSource": [
+          "expo-camera"
+        ]
+      }
+    }
   }
 }

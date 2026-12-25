@@ -275,6 +275,22 @@ export const MIGRATIONS: Migration[] = [
       );
     `,
   },
+  {
+    version: 15,
+    name: 'blocked_pairs',
+    // Two garments never to suggest together. The smaller id is stored first, so a pair has one row.
+    up: `
+      CREATE TABLE IF NOT EXISTS blocked_pairs (
+        garment_a TEXT NOT NULL,
+        garment_b TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        PRIMARY KEY (garment_a, garment_b),
+        FOREIGN KEY (garment_a) REFERENCES garments(id) ON DELETE CASCADE,
+        FOREIGN KEY (garment_b) REFERENCES garments(id) ON DELETE CASCADE
+      );
+      CREATE INDEX IF NOT EXISTS idx_blocked_pairs_b ON blocked_pairs(garment_b);
+    `,
+  },
 ];
 
 /** Apply pending migrations. Returns the resulting schema version. */

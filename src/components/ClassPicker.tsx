@@ -24,6 +24,12 @@ export function ClassPicker({ value, onChange }: { value: number | null; onChang
     return GARMENT_CLASSES.filter((c) => !query || prettyName(c.name).toLowerCase().includes(query));
   }, [q]);
 
+  // The search is for this visit only: the next one starts from the full list.
+  function close() {
+    setOpen(false);
+    setQ('');
+  }
+
   const current = value != null ? classById(value) : undefined;
 
   return (
@@ -52,12 +58,12 @@ export function ClassPicker({ value, onChange }: { value: number | null; onChang
         <Ionicons name="chevron-down" size={16} color={t.faint} />
       </Pressable>
 
-      <Modal visible={open} animationType={reducedMotion ? 'none' : 'slide'} onRequestClose={() => setOpen(false)}>
+      <Modal visible={open} animationType={reducedMotion ? 'none' : 'slide'} onRequestClose={close}>
         <SafeAreaView style={{ flex: 1, backgroundColor: t.bg, padding: spacing.lg, gap: spacing.md }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.md }}>
             <AppText variant="title" header style={{ flex: 1 }}>Category</AppText>
             <Pressable
-              onPress={() => setOpen(false)}
+              onPress={close}
               accessibilityRole="button"
               accessibilityLabel="Close"
               hitSlop={12}
@@ -69,6 +75,7 @@ export function ClassPicker({ value, onChange }: { value: number | null; onChang
           <Rule />
           <TextField value={q} onChangeText={setQ} placeholder="Search categories" label="Search categories" />
           <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: spacing.xxl }}>
+            {filtered.length === 0 ? <AppText variant="body" color={t.muted}>No category matches.</AppText> : null}
             {MACRO_CATEGORIES.map((m) => {
               const classes = filtered.filter((c) => c.macro_category_id === m.id);
               if (classes.length === 0) return null;
@@ -83,7 +90,7 @@ export function ClassPicker({ value, onChange }: { value: number | null; onChang
                         accessibilityState={{ selected: value === c.id }}
                         onPress={() => {
                           onChange(c.id);
-                          setOpen(false);
+                          close();
                         }}
                         style={{
                           flexDirection: 'row',

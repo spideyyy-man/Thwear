@@ -13,13 +13,14 @@ import {
   TextStyle,
   View,
   ViewStyle,
+  useWindowDimensions,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useScrollToTop } from 'expo-router';
 import { HeaderHeightContext } from 'expo-router/react-navigation';
 import { formatDateInput } from '../features/garments/money';
-import { PressableScale, useReducedMotion } from './motion';
+import { PressableScale, useReducedMotion, Orbit } from './motion';
 import { numeric, radius, spacing, type as typ, useTheme } from '../theme';
 
 export { useReducedMotion };
@@ -140,7 +141,7 @@ export function Card({
         {
           backgroundColor: t.card,
           borderRadius: radius.lg,
-          borderWidth: StyleSheet.hairlineWidth * 2,
+          borderWidth: 1,
           borderColor: t.border,
           padding: padded ? spacing.lg : 0,
         },
@@ -171,9 +172,8 @@ export function Button({
 }) {
   const t = useTheme();
   const bg =
-    variant === 'primary' ? t.accent : variant === 'danger' ? t.danger : variant === 'secondary' ? t.bgElevated : 'transparent';
-  const fg = variant === 'primary' || variant === 'danger' ? t.onAccent : t.text;
-  const border = variant === 'secondary' ? t.controlBorder : 'transparent';
+    variant === 'primary' ? t.accent : variant === 'danger' ? t.danger : variant === 'secondary' ? t.accentSoft : 'transparent';
+  const fg = variant === 'primary' || variant === 'danger' ? t.onAccent : t.accent;
   return (
     <PressableScale
       onPress={disabled || loading ? undefined : onPress}
@@ -186,8 +186,6 @@ export function Button({
           paddingVertical: 14,
           paddingHorizontal: spacing.lg,
           borderRadius: radius.md,
-          borderWidth: variant === 'secondary' ? 1 : 0,
-          borderColor: border,
           alignItems: 'center',
           justifyContent: 'center',
           minHeight: 50,
@@ -197,8 +195,8 @@ export function Button({
         style,
       ]}
       accessibilityRole="button"
-      accessibilityLabel={accessibilityLabel}
-      accessibilityState={{ disabled: disabled || loading }}
+      accessibilityLabel={accessibilityLabel ?? title}
+      accessibilityState={{ disabled: disabled || loading, busy: loading }}
     >
       {loading ? (
         <ActivityIndicator color={fg} />
@@ -220,7 +218,7 @@ export function Badge({ label, tone = 'neutral' }: { label: string; tone?: 'neut
         paddingVertical: 3,
         borderRadius: radius.sm,
         backgroundColor: t.bgElevated,
-        borderWidth: StyleSheet.hairlineWidth * 2,
+        borderWidth: 1,
         borderColor: color,
       }}
     >
@@ -259,8 +257,8 @@ export function ScreenHeader({
   const t = useTheme();
   return (
     <View style={{ gap: spacing.sm }}>
-      <View style={{ flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: spacing.md }}>
-        <View style={{ flex: 1, gap: spacing.xxs }}>
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: spacing.md }}>
+        <View style={{ flexGrow: 1, flexShrink: 1, flexBasis: 160, gap: spacing.xxs }}>
           <AppText variant="title" header>{title}</AppText>
           {subtitle ? (
             <AppText variant="lede" color={t.muted}>
@@ -268,7 +266,7 @@ export function ScreenHeader({
             </AppText>
           ) : null}
         </View>
-        {action ? <View style={{ paddingTop: spacing.xs }}>{action}</View> : null}
+        {action}
       </View>
       {rule ? <Rule style={{ marginTop: spacing.xs }} /> : null}
     </View>
@@ -311,8 +309,10 @@ export function Chip({
 
 export function StatTile({ value, label }: { value: string | number; label: string }) {
   const t = useTheme();
+  // Three fit across a small phone; larger text wraps to another row instead of splitting words.
+  const { fontScale } = useWindowDimensions();
   return (
-    <Card style={{ flex: 1, paddingVertical: spacing.md, paddingHorizontal: spacing.lg, gap: spacing.xxs }}>
+    <Card style={{ flexGrow: 1, flexBasis: 0, minWidth: 84 * fontScale, paddingVertical: spacing.md, paddingHorizontal: spacing.md, gap: spacing.xxs }}>
       <AppText variant="display" style={[numeric, { fontSize: 30, lineHeight: 36 }]} numberOfLines={1} fit>
         {value}
       </AppText>
@@ -338,21 +338,11 @@ export function EmptyState({
   return (
     <Card style={{ alignItems: 'center', paddingVertical: spacing.xl + spacing.xs, gap: spacing.sm }}>
       {icon ? (
-        <View
-          style={{
-            width: 60,
-            height: 60,
-            borderRadius: radius.lg,
-            backgroundColor: t.bgElevated,
-            borderWidth: StyleSheet.hairlineWidth * 2,
-            borderColor: t.border,
-            alignItems: 'center',
-            justifyContent: 'center',
-            marginBottom: spacing.xs,
-          }}
-        >
-          <Ionicons name={icon} size={24} color={t.muted} />
-        </View>
+        <Orbit color={t.accent}>
+          <View style={{ width: 64, height: 64, borderRadius: 32, backgroundColor: t.accentSoft, alignItems: 'center', justifyContent: 'center' }}>
+            <Ionicons name={icon} size={28} color={t.accent} />
+          </View>
+        </Orbit>
       ) : null}
       <AppText variant="heading" header style={{ textAlign: 'center' }}>
         {title}
@@ -495,7 +485,7 @@ export function Skeleton({
           width,
           borderRadius: r,
           backgroundColor: t.bgElevated,
-          borderWidth: StyleSheet.hairlineWidth * 2,
+          borderWidth: 1,
           borderColor: t.border,
           opacity,
         },
@@ -520,37 +510,51 @@ export function LoadingView({ message }: { message?: string }) {
   );
 }
 
-/** A tappable full-width row inside a Card, with a hairline between rows. */
-export function Row({
-  children,
+/** One action in a list of them. Put several inside `<Card padded={false}>`, with `last` on the final one. */
+export function ActionRow({
+  icon,
+  title,
+  subtitle,
   onPress,
-  accessibilityLabel,
+  tone = 'neutral',
+  disabled = false,
   last = false,
-  style,
 }: {
-  children: React.ReactNode;
-  onPress?: () => void;
-  accessibilityLabel?: string;
+  icon: IoniconName;
+  title: string;
+  subtitle?: string;
+  onPress: () => void;
+  tone?: 'neutral' | 'danger';
+  disabled?: boolean;
   last?: boolean;
-  style?: StyleProp<ViewStyle>;
 }) {
   const t = useTheme();
-  const body = (
-    <View style={[{ paddingVertical: spacing.md }, style]}>
-      {children}
-      {last ? null : <Rule style={{ marginTop: spacing.md }} />}
-    </View>
-  );
-  if (!onPress) return body;
   return (
-    <Pressable
-      onPress={onPress}
-      accessibilityRole="button"
-      accessibilityLabel={accessibilityLabel}
-      android_ripple={{ color: t.rule }}
-      style={({ pressed }) => ({ opacity: pressed ? 0.7 : 1 })}
-    >
-      {body}
-    </Pressable>
+    <>
+      <PressableScale
+        onPress={disabled ? undefined : onPress}
+        still={disabled}
+        accessibilityRole="button"
+        accessibilityLabel={subtitle ? `${title}. ${subtitle}` : title}
+        accessibilityState={{ disabled }}
+        style={{
+          minHeight: 56,
+          flexDirection: 'row',
+          alignItems: 'center',
+          gap: spacing.md,
+          paddingHorizontal: spacing.lg,
+          paddingVertical: spacing.sm,
+          opacity: disabled ? 0.45 : 1,
+        }}
+      >
+        <Ionicons name={icon} size={20} color={tone === 'danger' ? t.danger : t.accent} />
+        <View style={{ flex: 1 }}>
+          <AppText variant="body" color={tone === 'danger' ? t.danger : t.text}>{title}</AppText>
+          {subtitle ? <AppText variant="caption" color={t.muted}>{subtitle}</AppText> : null}
+        </View>
+        <Ionicons name="chevron-forward" size={16} color={t.faint} />
+      </PressableScale>
+      {last ? null : <Rule inset={spacing.lg} />}
+    </>
   );
 }

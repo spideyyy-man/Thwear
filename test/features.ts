@@ -17,6 +17,7 @@ import { BODY_MODELS, bodyModel, shapeFor } from '../src/features/studio/models'
 import { isolate } from '../src/features/studio/cutout';
 import { GARMENT_CLASSES } from '../src/taxonomy/taxonomy';
 import { packingShareText } from '../src/features/packing/display';
+import { addSample, hasSample, removeSample, SAMPLE_GARMENTS } from '../src/features/sample/sample';
 import { csvField } from '../src/features/export/csv';
 import { rebaseImagePaths, unusedRestoreDirs } from '../src/features/backup/paths';
 import { NO_TRIM, cropRect, trimBy } from '../src/features/garments/crop';
@@ -31,7 +32,6 @@ import { PackingRepository } from '../src/features/packing/repository';
 import { arrangeLook } from '../src/features/outfits/look';
 import { formatDateInput } from '../src/features/garments/money';
 import { launderWorn } from '../src/features/garments/laundry';
-import { shuffleOutfit } from '../src/features/outfits/shuffle';
 import { WishlistRepository } from '../src/features/wishlist/repository';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { addReleaseSigning } = require('../plugins/withReleaseSigning');
@@ -569,6 +569,20 @@ async function main() {
     assert.equal(packingShareText('Goa', '1 – 3 May', [{ label: 'Tee', packed: true }, { label: 'Jeans', packed: false }]), 'Goa (1 – 3 May)\n[x] Tee\n[ ] Jeans');
   });
 
+  await check('sample wardrobe: added once, and removing it leaves real records alone', async () => {
+    const { c } = await seeded();
+    const repos = { db: c.db, garments: c.garments, outfits: new OutfitRepository(c.db), planner: new PlannerRepository(c.db) };
+    const before = await c.garments.count();
+    const photo = async (_: string, id: string) => ({ path: `${ROOT}originals/${id}.png`, bytes: 1 });
+    await addSample(repos, photo, '2026-05-10');
+    await addSample(repos, photo, '2026-05-10');
+    assert.equal(await c.garments.count(), before + SAMPLE_GARMENTS.length);
+    const orphans = await removeSample(repos);
+    assert.equal(orphans.length, SAMPLE_GARMENTS.length);
+    assert.equal(await c.garments.count(), before);
+    assert.equal(await hasSample(c.db), false);
+  });
+
   await check('crop: always stays inside the photo and keeps at least a fifth', () => {
     let trim = NO_TRIM;
     for (let i = 0; i < 40; i++) trim = trimBy(trimBy(trim, 'left', 5), 'right', 5);
@@ -900,20 +914,6 @@ async function main() {
     await c.planner.addToDay('2026-03-01', 'fresh', NOW);
     assert.deepEqual((await c.garments.unworn('2026-02-01', '2026-01-01')).map((g) => g.id), ['never', 'old']);
     assert.equal((await c.planner.lastWornByGarment()).get('fresh'), '2026-03-01');
-  });
-
-  await check('shuffle: a top with a bottom or one piece, shoes and layer when present, nothing otherwise', () => {
-    const item = (id: string, macro: number, lastWorn: string | null = null) => ({ id, macro, lastWorn });
-    const zero = () => 0;
-    assert.deepEqual(shuffleOutfit([], zero), []);
-    assert.deepEqual(shuffleOutfit([item('t', 1), item('s', 6)], zero), []);
-    assert.deepEqual(shuffleOutfit([item('t', 1), item('b', 2), item('o', 3), item('s', 6)], zero).map((x) => x.id), ['t', 'b', 's']);
-    assert.deepEqual(shuffleOutfit([item('t', 1), item('b', 2), item('o', 3)], zero, true).map((x) => x.id), ['t', 'b', 'o']);
-    assert.deepEqual(shuffleOutfit([item('d', 4)], zero).map((x) => x.id), ['d']);
-    // Of the two random draws, the one worn longest ago wins.
-    const rolls = [0.99, 0, 0.99];
-    const look = shuffleOutfit([item('worn', 1, '2026-03-01'), item('rest', 1), item('b', 2)], () => rolls.shift() ?? 0);
-    assert.equal(look[0]!.id, 'rest');
   });
 
   await check('wishlist and retirement survive backup and merge; duplicated packing lists start unticked', async () => {

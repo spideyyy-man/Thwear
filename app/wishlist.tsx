@@ -5,11 +5,11 @@ import { useDb } from '../src/providers/DatabaseProvider';
 import { AppText, Button, Card, Field, LoadingView, Screen, SectionHeader, TextField } from '../src/components/ui';
 import { ClassPicker } from '../src/components/ClassPicker';
 import { ColorPicker } from '../src/components/ColorPicker';
-import { LoadError, confirmDestructive, useAction, useLoad } from '../src/components/screen-helpers';
+import { LoadError, confirmDestructive, useAction, useLoad, useUnsavedGuard } from '../src/components/screen-helpers';
 import { spacing, useTheme } from '../src/theme';
 import { newId, nowIso } from '../src/services/ids';
 import { garmentLabel } from '../src/features/garments/display';
-import { formatMoney, isValidCurrencyText, normalizeCurrency, parsePriceToCents } from '../src/features/garments/money';
+import { PRICE_HELP, formatMoney, isValidCurrencyText, normalizeCurrency, parsePriceToCents } from '../src/features/garments/money';
 import { classById, prettyName } from '../src/taxonomy/taxonomy';
 
 const EMPTY = { name: '', color: '', price: '', currency: '', note: '' };
@@ -29,14 +29,16 @@ export default function WishlistScreen() {
     return { wishes: wishes.map((w, i) => ({ ...w, owned: owned[i]! })), currency };
   }, [wishlist, garments, prefs]);
   const { data, error, reload } = useLoad(fetcher);
+  useUnsavedGuard(classId != null || Object.values(form).some((v) => v.trim()));
 
   if (error) return <Screen><LoadError message={error} onRetry={reload} /></Screen>;
   if (!data) return <LoadingView />;
 
   function add() {
-    const cents = parsePriceToCents(form.price);
+    const currency = normalizeCurrency(form.currency) ?? data!.currency;
+    const cents = parsePriceToCents(form.price, currency);
     if (!form.name.trim()) return Alert.alert('Almost there', 'Give it a name.');
-    if (cents === 'invalid') return Alert.alert('Check the price', 'Enter the price as a number, e.g. 49.99.');
+    if (cents === 'invalid') return Alert.alert('Check the price', PRICE_HELP);
     if (!isValidCurrencyText(form.currency)) return Alert.alert('Check the currency', 'Use a three-letter code such as USD.');
     void run(async () => {
       await wishlist.add({
@@ -45,7 +47,7 @@ export default function WishlistScreen() {
         class_id: classId,
         color: form.color,
         price_cents: cents,
-        currency: cents == null ? null : (normalizeCurrency(form.currency) ?? data!.currency),
+        currency: cents == null ? null : currency,
         note: form.note,
         created_at: nowIso(),
       });
@@ -93,8 +95,8 @@ export default function WishlistScreen() {
       <Card style={{ gap: spacing.md }}>
         <SectionHeader title="Add a wish" />
         <Field label="Name"><TextField value={form.name} onChangeText={(name) => set({ name })} placeholder="e.g. Linen shirt" /></Field>
-        <ClassPicker value={classId} onChange={setClassId} />
-        <ColorPicker value={form.color} onChange={(color) => set({ color })} />
+        <Field label="Category"><ClassPicker value={classId} onChange={setClassId} /></Field>
+        <Field label="Colour"><ColorPicker value={form.color} onChange={(color) => set({ color })} /></Field>
         <View style={{ flexDirection: 'row', gap: spacing.sm }}>
           <View style={{ flex: 2 }}>
             <Field label="Expected price"><TextField value={form.price} onChangeText={(price) => set({ price })} placeholder="Price" keyboardType="decimal-pad" /></Field>

@@ -1,7 +1,7 @@
 import type { SQLiteDB } from '../../db/port';
 import { newId } from '../../services/ids';
 import { garmentLabel } from '../garments/display';
-import { addDays } from './dates';
+import { addDays, fromDateKey } from './dates';
 import type { Garment } from '../garments/types';
 
 export interface Plan {
@@ -20,7 +20,7 @@ export interface Wear {
 
 /** A recorded day with the clothes that were worn, for browsing the whole log. */
 export interface WearEntry extends Wear {
-  /** Up to five garments in the order they were logged, for thumbnails. */
+  /** In the order they were logged. */
   garments: { id: string; image_path: string | null; class_id: number | null }[];
 }
 
@@ -82,10 +82,18 @@ export class PlannerRepository {
         'INSERT INTO wear_log (id, date, outfit_id, outfit_name, note, created_at) VALUES (?, ?, ?, ?, ?, ?)',
         [id, date, outfitId, outfit.name, trimmed, createdAt],
       );
-      await this.db.runAsync(
-        'INSERT INTO wear_log_garments (wear_id, garment_id) SELECT ?, garment_id FROM outfit_garments WHERE outfit_id = ?',
-        [id, outfitId],
+      // Clothes that left the wardrobe before that day were not worn, though the outfit still lists them.
+      // On the day itself they may have been: a shirt can be worn and thrown out the same evening.
+      const dayStart = fromDateKey(date);
+      dayStart.setHours(0, 0, 0, 0);
+      const worn = await this.db.runAsync(
+        `INSERT INTO wear_log_garments (wear_id, garment_id)
+         SELECT ?, og.garment_id FROM outfit_garments og JOIN garments g ON g.id = og.garment_id
+          WHERE og.outfit_id = ? AND (g.retired_at IS NULL OR g.retired_at >= ?)`,
+        [id, outfitId, dayStart.toISOString()],
       );
+      // Thrown inside the transaction, so whatever the day recorded before is kept.
+      if (worn.changes === 0) throw new Error('None of these clothes are in your wardrobe any more.');
     });
   }
 
@@ -172,10 +180,10 @@ export class PlannerRepository {
     return new Map(rows.map((r) => [r.garment_id, r.d]));
   }
 
-  /** The clothes recorded on a day. */
+  /** The clothes recorded on a day, in the order they were logged. */
   async wornGarmentIds(date: string): Promise<string[]> {
     const rows = await this.db.getAllAsync<{ garment_id: string }>(
-      'SELECT g.garment_id FROM wear_log_garments g JOIN wear_log w ON w.id = g.wear_id WHERE w.date = ?',
+      'SELECT g.garment_id FROM wear_log_garments g JOIN wear_log w ON w.id = g.wear_id WHERE w.date = ? ORDER BY g.rowid',
       [date],
     );
     return rows.map((r) => r.garment_id);
@@ -215,18 +223,35 @@ export class PlannerRepository {
     return this.db.getAllAsync<Wear>(`${WEARS} WHERE date BETWEEN ? AND ? ORDER BY date`, [from, to]);
   }
 
+  /** One photo of the clothes worn on each day between two days; days without any photo are absent. */
+  async photosBetween(from: string, to: string): Promise<Map<string, string>> {
+    // SQLite takes image_path from the row that holds the MIN: the first garment logged.
+    const rows = await this.db.getAllAsync<{ date: string; image_path: string }>(
+      `SELECT w.date, g.image_path, MIN(wg.rowid) FROM wear_log w
+         JOIN wear_log_garments wg ON wg.wear_id = w.id
+         JOIN garments g ON g.id = wg.garment_id
+        WHERE w.date BETWEEN ? AND ? AND g.image_path IS NOT NULL GROUP BY w.date`,
+      [from, to],
+    );
+    return new Map(rows.map((r) => [r.date, r.image_path]));
+  }
+
   /** Newest first. A limit of -1 means all. */
   async history(limit = 30): Promise<Wear[]> {
     return this.db.getAllAsync<Wear>(`${WEARS} ORDER BY date DESC LIMIT ?`, [limit]);
   }
 
   /**
-   * One page of the whole log, newest first, with the clothes worn that day so the history can show
-   * them without a query per row. Wear records snapshot their garments, so a day keeps reading the
+   * One page of the whole log, newest first, with up to five of the clothes worn each day. Wear records snapshot their garments, so a day keeps reading the
    * same after an outfit is edited or deleted.
    */
   async historyPage(limit = 20, offset = 0): Promise<WearEntry[]> {
     const rows = await this.db.getAllAsync<Wear>(`${WEARS} ORDER BY date DESC LIMIT ? OFFSET ?`, [limit, offset]);
+    return (await this.withClothes(rows)).map((w) => ({ ...w, garments: w.garments.slice(0, 5) }));
+  }
+
+  /** The same records with the clothes worn on each day, in one query. */
+  async withClothes(rows: Wear[]): Promise<WearEntry[]> {
     if (rows.length === 0) return [];
     const marks = rows.map(() => '?').join(', ');
     const worn = await this.db.getAllAsync<{
@@ -238,14 +263,13 @@ export class PlannerRepository {
       `SELECT wg.wear_id, g.id, g.image_path, g.class_id
          FROM wear_log_garments wg
          JOIN garments g ON g.id = wg.garment_id
-        WHERE wg.wear_id IN (${marks})`,
+        WHERE wg.wear_id IN (${marks}) ORDER BY wg.rowid`,
       rows.map((r) => r.id),
     );
     return rows.map((r) => ({
       ...r,
       garments: worn
         .filter((w) => w.wear_id === r.id)
-        .slice(0, 5)
         .map((w) => ({ id: w.id, image_path: w.image_path, class_id: w.class_id })),
     }));
   }

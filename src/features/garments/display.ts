@@ -14,6 +14,13 @@ export function laundryAgeDays(since: string | null, now: Date = new Date()): nu
   return Math.max(0, Math.round((to - from) / 86_400_000));
 }
 
+/** How long a piece has waited for its repair, or null when that is unknown. */
+export function repairWait(since: string | null | undefined, now?: Date): string | null {
+  const days = laundryAgeDays(since ?? null, now);
+  if (days == null) return null;
+  return days === 0 ? 'Added today' : `Waiting ${days} day${days === 1 ? '' : 's'}`;
+}
+
 /**
  * What the UI calls a garment: its name when given, otherwise colour + category (e.g. "Navy Jeans").
  * Computed at render time and never stored, so a later rename or recolour is reflected immediately.

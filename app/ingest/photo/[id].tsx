@@ -126,7 +126,7 @@ function DetailRow({ label, value }: { label: string; value: string }) {
   const t = useTheme();
   return (
     <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: spacing.lg, paddingVertical: spacing.md }}>
-      <AppText variant="caption" color={t.muted} style={{ width: 84 }}>{label}</AppText>
+      <AppText variant="caption" color={t.muted} style={{ width: '36%' }}>{label}</AppText>
       <AppText variant="body" style={[numeric, { flex: 1 }]}>{value}</AppText>
     </View>
   );

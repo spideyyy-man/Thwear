@@ -1,15 +1,17 @@
 import React, { useCallback, useState } from 'react';
-import { Alert, Share, View } from 'react-native';
+import { AccessibilityInfo, Alert, Share, View } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
 import { useLocalSearchParams, useRouter, type Href } from 'expo-router';
 import { useDb } from '../../src/providers/DatabaseProvider';
-import { AppText, Badge, Button, Card, Chip, EmptyState, LoadingView, Rule, Screen, SectionHeader, TextField } from '../../src/components/ui';
+import { ActionRow, AppText, Badge, Button, Card, Chip, EmptyState, LoadingView, Rule, Screen, SectionHeader, TextField } from '../../src/components/ui';
 import { GarmentPicker } from '../../src/components/GarmentPicker';
 import { GarmentThumb } from '../../src/components/GarmentThumb';
 import { OutfitComposition } from '../../src/components/OutfitComposition';
 import { OutfitItems } from '../../src/components/OutfitItems';
+import { Pop } from '../../src/components/motion';
+import { useSharePicture } from '../../src/components/useSharePicture';
 import { launderWorn } from '../../src/features/garments/laundry';
-import { cancelEdit, LoadError, confirmDestructive, errorText, useAction, useLoad, useUnsavedGuard } from '../../src/components/screen-helpers';
+import { cameraDenied, cancelEdit, LoadError, confirmDestructive, errorText, useAction, useLoad, useUnsavedGuard } from '../../src/components/screen-helpers';
 import { numeric, radius, spacing, useTheme } from '../../src/theme';
 import { newId, nowIso } from '../../src/services/ids';
 import { ImageService } from '../../src/services/images';
@@ -29,13 +31,15 @@ export default function OutfitDetailScreen() {
   const [form, setForm] = useState<{ name: string; notes: string; occasion: string } | null>(null);
   const [picking, setPicking] = useState(false);
   const { busy, run } = useAction();
+  const picture = useSharePicture();
 
   const fetcher = useCallback(async () => {
-    const [outfit, all, history, groups, memberOf, lists] = await Promise.all([
-      outfits.getWithGarments(id), garments.list(-1), planner.history(-1), collections.list(), collections.idsForOutfit(id), packing.list(),
+    const day = toDateKey(new Date());
+    const [outfit, all, history, groups, memberOf, lists, [todayPlan]] = await Promise.all([
+      outfits.getWithGarments(id), garments.list(-1), planner.history(-1), collections.list(), collections.idsForOutfit(id), packing.list(), planner.plansBetween(day, day),
     ]);
-    const todayWear = history.find((w) => w.date === toDateKey(new Date()));
-    return { outfit, all, groups, memberOf, lists, todayWear, lastWorn: history.find((w) => w.outfit_id === id)?.date ?? null };
+    const todayWear = history.find((w) => w.date === day);
+    return { outfit, all, groups, memberOf, lists, todayWear, todayPlan, lastWorn: history.find((w) => w.outfit_id === id)?.date ?? null };
   }, [id, outfits, garments, planner, collections, packing]);
   const { data, error, reload } = useLoad(fetcher);
   const stored = data?.outfit;
@@ -45,7 +49,7 @@ export default function OutfitDetailScreen() {
 
   if (error) return <Screen><LoadError message={error} onRetry={reload} /></Screen>;
   if (!data) return <LoadingView />;
-  const { outfit, all, lastWorn, todayWear } = data;
+  const { outfit, all, lastWorn, todayWear, todayPlan } = data;
   if (!outfit) {
     return (
       <Screen>
@@ -55,6 +59,7 @@ export default function OutfitDetailScreen() {
   }
   const ids = outfit.garments.map((g) => g.id);
   const today = toDateKey(new Date());
+  const wornNow = todayWear?.outfit_id === id;
 
   /** Every change is applied then re-read, so the screen always shows what is stored. */
   const change = (action: () => Promise<unknown>) =>
@@ -84,11 +89,22 @@ export default function OutfitDetailScreen() {
         // Recording the same outfit again must not rebuild the day and drop pieces added with "Wore it today".
         await planner.markWorn(today, id, todayWear?.note ?? null, nowIso(), { replace: todayWear?.outfit_id !== id });
         await launderWorn({ prefs, planner, garments }, today, today, nowIso());
-        Alert.alert('Recorded', 'Marked as worn today.');
+        AccessibilityInfo.announceForAccessibility?.('Marked as worn today');
       });
     if (todayWear && todayWear.outfit_id !== id) {
       confirmDestructive('Replace today’s record?', `Today is recorded as “${todayWear.outfit_name}”.`, 'Replace', record);
     } else record();
+  }
+
+  function planToday() {
+    const plan = () =>
+      void change(async () => {
+        await planner.setPlan(today, id, nowIso());
+        Alert.alert('Planned', 'This outfit is planned for today.');
+      });
+    if (todayPlan && todayPlan.outfit_id !== id) {
+      confirmDestructive('Replace today’s plan?', `Today is planned as “${todayPlan.outfit_name}”.`, 'Replace', plan);
+    } else plan();
   }
 
   function saveDetails() {
@@ -104,24 +120,36 @@ export default function OutfitDetailScreen() {
     });
   }
 
-  /** Store the new file first, then repoint the row, then drop the old file. A failure keeps the old photo. */
+  /** Store the new file first, then repoint the row. The old file stays until Undo is no longer offered. */
   async function applyPhoto(makeCopy: () => Promise<{ path: string; bytes: number | null }>) {
     const saved = await makeCopy();
-    let orphan: string | null;
     try {
-      ({ orphanImagePath: orphan } = await outfits.setImage(id, saved.path, nowIso()));
+      await swapPhoto(saved.path, 'Photo changed');
     } catch (e) {
       await ImageService.deleteFile(saved.path);
       throw e;
     }
-    if (orphan) await ImageService.deleteFile(orphan);
+  }
+
+  async function swapPhoto(path: string | null, message: string) {
+    const { orphanImagePath: old, previousPath } = await outfits.setImage(id, path, nowIso());
+    undo.offer({
+      message,
+      undo: async () => {
+        const { orphanImagePath } = await outfits.setImage(id, previousPath, nowIso());
+        if (orphanImagePath) await ImageService.deleteFile(orphanImagePath);
+      },
+      commit: async () => {
+        if (old) await ImageService.deleteFile(old);
+      },
+    });
     reload();
   }
 
   const choosePhoto = (source: 'library' | 'camera') =>
     run(async () => {
       if (source === 'camera' && !(await ImagePicker.requestCameraPermissionsAsync()).granted) {
-        Alert.alert('Permission needed', 'Allow camera access in Settings to add a photo.');
+        cameraDenied();
         return;
       }
       const options: ImagePicker.ImagePickerOptions = { quality: 0.9, mediaTypes: ['images'], allowsEditing: true };
@@ -135,14 +163,7 @@ export default function OutfitDetailScreen() {
       });
     }, 'Could not change the photo');
 
-  const removePhoto = () =>
-    confirmDestructive('Remove photo', 'Remove the photo from this outfit?', 'Remove', () =>
-      void run(async () => {
-        const { orphanImagePath } = await outfits.setImage(id, null, nowIso());
-        if (orphanImagePath) await ImageService.deleteFile(orphanImagePath);
-        reload();
-      }, 'Could not remove the photo'),
-    );
+  const removePhoto = () => void run(() => swapPhoto(null, 'Photo removed'), 'Could not remove the photo');
 
   const archive = () =>
     confirmDestructive(
@@ -238,34 +259,21 @@ export default function OutfitDetailScreen() {
         </View>
       )}
 
-      {!form ? (
-        <View style={{ gap: spacing.sm }}>
-          {outfit.image_path ? (
-            <View style={{ borderWidth: 1, borderColor: t.border, borderRadius: radius.lg, overflow: 'hidden' }}>
-              <GarmentThumb
-                uri={outfit.image_path}
-                full
-                fit="cover"
-                iconSize={48}
-                label={`Photo of ${outfit.name}`}
-                style={{ aspectRatio: 4 / 3, borderRadius: 0 }}
-              />
-            </View>
-          ) : null}
-          <View style={{ flexDirection: 'row', gap: spacing.sm }}>
-            <Button title="Library" variant="secondary" disabled={busy} onPress={() => void choosePhoto('library')} style={{ flex: 1 }} />
-            <Button title="Camera" variant="secondary" disabled={busy} onPress={() => void choosePhoto('camera')} style={{ flex: 1 }} />
-          </View>
-          {outfit.image_path ? (
-            <Button title="Remove photo" variant="ghost" disabled={busy} onPress={removePhoto} />
-          ) : null}
+      {!form && outfit.image_path ? (
+        <View style={{ borderWidth: 1, borderColor: t.border, borderRadius: radius.lg, overflow: 'hidden' }}>
+          <GarmentThumb
+            uri={outfit.image_path}
+            full
+            fit="contain"
+            iconSize={48}
+            label={`Photo of ${outfit.name}`}
+            style={{ aspectRatio: 4 / 5, borderRadius: 0 }}
+          />
         </View>
       ) : null}
 
       {outfit.garments.length > 0 ? (
-        <Card padded={false} style={{ padding: spacing.sm }}>
-          <OutfitComposition garments={outfit.garments} />
-        </Card>
+        <OutfitComposition garments={outfit.garments} />
       ) : null}
 
       <View style={{ flexDirection: 'row', gap: spacing.sm }}>
@@ -273,26 +281,35 @@ export default function OutfitDetailScreen() {
           title="Plan today"
           variant="secondary"
           disabled={busy}
-          onPress={() => void change(async () => {
-            await planner.setPlan(today, id, nowIso());
-            Alert.alert('Planned', 'This outfit is planned for today.');
-          })}
+          onPress={planToday}
           style={{ flex: 1 }}
         />
-        <Button
-          title="Worn today"
-          variant="secondary"
-          disabled={busy}
-          onPress={wornToday}
-          style={{ flex: 1 }}
-        />
+        {wornNow ? (
+          <Pop from={0.85} style={{ flex: 1 }}>
+            {/* Still a button: pressing it again also sends the clothes to laundry again. */}
+            <Button title="✓ Worn today" accessibilityLabel="Worn today, recorded" disabled={busy} onPress={wornToday} />
+          </Pop>
+        ) : (
+          <Button title="Worn today" variant="secondary" disabled={busy} onPress={wornToday} style={{ flex: 1 }} />
+        )}
       </View>
 
-      {outfit.garments.length > 0 ? (
-        <Button title="View in 3D" variant="secondary" onPress={() => router.push(`/studio?outfit=${id}` as Href)} />
-      ) : null}
-
-      <Button title="Share outfit" variant="secondary" disabled={busy} onPress={() => void shareOutfit()} />
+      <Card padded={false}>
+        {outfit.garments.length > 0 ? (
+          <>
+            <ActionRow icon="cube-outline" title="View in 3D" onPress={() => router.push(`/studio?outfit=${id}` as Href)} />
+            <ActionRow
+              icon="image-outline"
+              title="Share picture"
+              subtitle="The clothes’ photos on one card"
+              disabled={busy}
+              onPress={() => void run(() => picture.share(outfit.garments), 'Could not share the picture')}
+            />
+          </>
+        ) : null}
+        <ActionRow icon="share-social-outline" title="Share outfit" subtitle="As a text list" disabled={busy} onPress={() => void shareOutfit()} last />
+      </Card>
+      {picture.canvas}
 
       <View style={{ gap: spacing.sm }}>
         <SectionHeader
@@ -355,11 +372,13 @@ export default function OutfitDetailScreen() {
         </View>
       ) : null}
 
-      <View style={{ gap: spacing.sm, marginTop: spacing.sm }}>
-        <Rule style={{ marginBottom: spacing.sm }} />
-        <Button
+      <Card padded={false}>
+        <ActionRow icon="images-outline" title={outfit.image_path ? 'Change photo' : 'Add a photo'} disabled={busy} onPress={() => void choosePhoto('library')} />
+        <ActionRow icon="camera-outline" title="Take a photo" disabled={busy} onPress={() => void choosePhoto('camera')} />
+        {outfit.image_path ? <ActionRow icon="close-circle-outline" title="Remove photo" disabled={busy} onPress={removePhoto} /> : null}
+        <ActionRow
+          icon="copy-outline"
           title="Duplicate outfit"
-          variant="secondary"
           disabled={busy}
           onPress={() => void run(async () => {
             const copy = newId();
@@ -369,13 +388,13 @@ export default function OutfitDetailScreen() {
         />
         {outfit.archived_at ? (
           <>
-            <Button title="Restore to outfits" disabled={busy} onPress={restore} />
-            <Button title="Delete permanently" variant="danger" disabled={busy} onPress={deleteForever} />
+            <ActionRow icon="arrow-undo-outline" title="Restore to outfits" disabled={busy} onPress={restore} />
+            <ActionRow icon="trash-outline" title="Delete permanently" tone="danger" disabled={busy} onPress={deleteForever} last />
           </>
         ) : (
-          <Button title="Archive outfit" variant="secondary" disabled={busy} onPress={archive} />
+          <ActionRow icon="archive-outline" title="Archive outfit" subtitle="Its history is kept" disabled={busy} onPress={archive} last />
         )}
-      </View>
+      </Card>
     </Screen>
   );
 }

@@ -2,7 +2,7 @@
 import { View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useDb } from '../../src/providers/DatabaseProvider';
-import { AppText, Button, EmptyState, Rule, Screen, ScreenHeader, Skeleton } from '../../src/components/ui';
+import { AppText, Button, EmptyState, Rule, Screen, Skeleton } from '../../src/components/ui';
 import { FadeIn, PressableScale } from '../../src/components/motion';
 import { LoadError, useLoad } from '../../src/components/screen-helpers';
 import { numeric, spacing, useTheme } from '../../src/theme';
@@ -27,12 +27,9 @@ export default function PackingListsScreen() {
   return (
     <Screen scroll>
       <FadeIn style={{ gap: spacing.lg }}>
-        <ScreenHeader
-          rule
-          title="Packing"
-          subtitle={empty ? 'Lists of clothes to take somewhere' : 'Clothes to take, ticked off as you pack'}
-          action={empty ? undefined : <Button title="New" variant="ghost" onPress={() => router.push('/packing/new')} />}
-        />
+        <AppText variant="lede" color={t.muted}>
+          {empty ? 'Lists of clothes to take somewhere' : 'Clothes to take, ticked off as you pack'}
+        </AppText>
 
         {!data ? (
           <View style={{ gap: spacing.sm }}>
@@ -73,6 +70,7 @@ export default function PackingListsScreen() {
                 </React.Fragment>
               );
             })}
+            <Button title="New packing list" variant="secondary" onPress={() => router.push('/packing/new')} style={{ marginTop: spacing.lg }} />
           </View>
         )}
       </FadeIn>

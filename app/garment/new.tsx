@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState, useRef } from 'react';
-import { Alert, View } from 'react-native';
+import { AccessibilityInfo, Alert, View } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
 import * as ImagePicker from 'expo-image-picker';
 import { useLocalSearchParams, useRouter } from 'expo-router';
@@ -11,10 +12,10 @@ import { numeric, radius, spacing, useTheme } from '../../src/theme';
 import { ImageService } from '../../src/services/images';
 import { newId, nowIso } from '../../src/services/ids';
 import { validateGarment } from '../../src/features/garments/validation';
-import { centsToPriceText, parsePriceToCents, isIsoDate, isValidCurrencyText, normalizeCurrency } from '../../src/features/garments/money';
-import { useLoad, useUnsavedGuard } from '../../src/components/screen-helpers';
+import { PRICE_HELP, centsToPriceText, parsePriceToCents, isIsoDate, isValidCurrencyText, normalizeCurrency } from '../../src/features/garments/money';
+import { cameraDenied, useLoad, useUnsavedGuard } from '../../src/components/screen-helpers';
 import { Suggestions } from '../../src/components/Suggestions';
-import { flyToCloset } from '../../src/components/motion';
+import { Pop, flyToCloset } from '../../src/components/motion';
 import { garmentLabel } from '../../src/features/garments/display';
 import { toDateKey } from '../../src/features/planner/dates';
 
@@ -47,6 +48,7 @@ export default function NewGarmentScreen() {
   const [ingestionId, setIngestionId] = useState<string | null>(params.ingestionId ?? null);
   const [saving, setSaving] = useState(false);
   const [added, setAdded] = useState(0);
+  const [lastAdded, setLastAdded] = useState('');
   const options = useLoad(useCallback(() => garments.filterOptions(), [garments]));
   const lastCurrency = useLoad(useCallback(() => prefs.get('last_currency'), [prefs]));
 
@@ -61,7 +63,7 @@ export default function NewGarmentScreen() {
         setClassId(w.class_id);
         setColor(w.color ?? '');
         setNotes(w.note ?? '');
-        setPurchasePrice(centsToPriceText(w.price_cents));
+        setPurchasePrice(centsToPriceText(w.price_cents, w.currency));
         setCurrency(w.currency ?? '');
         setPurchaseDate(toDateKey(new Date()));
       })
@@ -113,7 +115,7 @@ export default function NewGarmentScreen() {
   async function takePhoto() {
     const perm = await ImagePicker.requestCameraPermissionsAsync();
     if (!perm.granted) {
-      Alert.alert('Camera access needed', 'Enable camera access in Settings to photograph a garment.');
+      cameraDenied();
       return;
     }
     try {
@@ -129,6 +131,9 @@ export default function NewGarmentScreen() {
 
   /** Clear the form for the next garment. A photo from an import stays: it may hold several. */
   function another() {
+    const label = garmentLabel({ name, color, class_id: classId });
+    setLastAdded(label);
+    AccessibilityInfo.announceForAccessibility?.(`${label} saved. Add the next one.`);
     setName('');
     setClassId(null);
     setColor('');
@@ -161,9 +166,9 @@ export default function NewGarmentScreen() {
       Alert.alert('Almost there', check.errors.join('\n'));
       return;
     }
-    const priceCents = parsePriceToCents(purchasePrice);
+    const priceCents = parsePriceToCents(purchasePrice, normalizeCurrency(currency) ?? lastCurrency.data);
     if (priceCents === 'invalid') {
-      Alert.alert('Check the price', 'Enter the purchase price as a number, e.g. 49.99.');
+      Alert.alert('Check the price', PRICE_HELP);
       return;
     }
     if (purchaseDate.trim() && !isIsoDate(purchaseDate)) {
@@ -255,23 +260,27 @@ export default function NewGarmentScreen() {
   );
 
   return (
+    // A new key per saved garment starts the next one at the top, with its confirmation in view.
     <Screen
+      key={added}
       scroll
       footer={
         <View style={{ flexDirection: 'row', gap: spacing.sm }}>
-          <Button title="Save and add another" variant="secondary" onPress={() => void save(true)} disabled={saving} style={{ flex: 1 }} />
+          <Button title="Save, add next" variant="secondary" onPress={() => void save(true)} disabled={saving} style={{ flex: 1 }} />
           <Button title="Save garment" onPress={() => void save()} loading={saving} style={{ flex: 1 }} />
         </View>
       }
     >
       {added > 0 ? (
-        <View style={{ gap: spacing.sm }}>
-          <AppText variant="label" color={t.success} style={numeric}>
-            {added} garment{added === 1 ? '' : 's'} saved
-          </AppText>
-          <AppText variant="caption" color={t.muted}>Add the next one, or go back when done.</AppText>
-          <Rule />
-        </View>
+        <Pop from={0.9}>
+          <Card style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.md }}>
+            <Ionicons name="checkmark-circle" size={24} color={t.success} />
+            <View style={{ flex: 1, gap: spacing.xxs }}>
+              <AppText variant="label" color={t.success}>{lastAdded} saved</AppText>
+              <AppText variant="caption" color={t.muted} style={numeric}>{added} added so far. Add the next one, or go back when done.</AppText>
+            </View>
+          </Card>
+        </Pop>
       ) : null}
 
       <View style={{ gap: spacing.sm }}>
@@ -287,7 +296,7 @@ export default function NewGarmentScreen() {
           <Card style={{ alignItems: 'center', paddingVertical: spacing.xxl, gap: spacing.sm }}>
             <AppText variant="heading" color={t.muted} header>No photo yet</AppText>
             <AppText variant="caption" color={t.muted} style={{ textAlign: 'center' }}>
-              A photo is what you see in the closet. You can add one now or later.
+              A garment needs a photo, a category and a colour. Everything else is optional.
             </AppText>
           </Card>
         )}

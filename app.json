@@ -2,7 +2,7 @@
   "expo": {
     "name": "thwear",
     "slug": "wardrobe-os",
-    "version": "1.2.0",
+    "version": "1.4.0",
     "orientation": "portrait",
     "scheme": "wardrobeos",
     "userInterfaceStyle": "automatic",
@@ -10,12 +10,14 @@
       "package": "com.wardrobeos.app",
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
-        "backgroundColor": "#1C1916"
+        "monochromeImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#5B3DF5"
       },
+      "allowBackup": false,
       "permissions": [
         "CAMERA"
       ],
-      "versionCode": 3,
+      "versionCode": 5,
       "blockedPermissions": [
         "android.permission.RECORD_AUDIO",
         "android.permission.READ_MEDIA_IMAGES",
@@ -33,9 +35,11 @@
         "expo-camera",
         {
           "cameraPermission": "thwear uses the camera to photograph your garments.",
-          "recordAudioAndroid": false
+          "recordAudioAndroid": false,
+          "barcodeScannerEnabled": false
         }
       ],
+      "./plugins/withPlainCamera",
       [
         "expo-image-picker",
         {
@@ -51,10 +55,10 @@
         {
           "image": "./assets/splash-icon.png",
           "imageWidth": 160,
-          "backgroundColor": "#F6F3EE",
+          "backgroundColor": "#F6F5FB",
           "dark": {
             "image": "./assets/splash-icon-dark.png",
-            "backgroundColor": "#12100E"
+            "backgroundColor": "#0F0E17"
           }
         }
       ],

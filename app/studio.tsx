@@ -1,46 +1,41 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ScrollView, View, useWindowDimensions } from 'react-native';
-import { useLocalSearchParams } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
 import { useDb } from '../src/providers/DatabaseProvider';
 import { AppText, Button, Chip, LoadingView, Screen, SectionHeader } from '../src/components/ui';
-import { COLOR_SWATCHES } from '../src/components/ColorPicker';
 import { GarmentPicker } from '../src/components/GarmentPicker';
-import Mannequin3D, { type WornItem } from '../src/components/Mannequin3D';
-import { LoadError, useLoad } from '../src/components/screen-helpers';
+import Mannequin3D, { type FigureState, type WornItem } from '../src/components/Mannequin3D';
+import { LoadError, useAction, useLoad } from '../src/components/screen-helpers';
 import { radius, spacing, useTheme } from '../src/theme';
 import { garmentLabel } from '../src/features/garments/display';
+import { formatDay, toDateKey } from '../src/features/planner/dates';
 import { BODY_MODELS, bodyModel, shapeFor } from '../src/features/studio/models';
+import { garmentHex, photoData } from '../src/features/studio/photo';
+import { newId, nowIso } from '../src/services/ids';
 
+const NOTHING: WornItem[] = [];
 const ANGLES = [['Front', 0], ['Side', 90], ['Back', 180]] as const;
-
-/** A small JPEG of the stored photo: the 3D view cannot read the file itself. */
-async function photoData(path: string): Promise<string | null> {
-  try {
-    const image = await ImageManipulator.manipulate(path).resize({ width: 512 }).renderAsync();
-    const { base64 } = await image.saveAsync({ format: SaveFormat.JPEG, compress: 0.85, base64: true });
-    return base64 ? `data:image/jpeg;base64,${base64}` : null;
-  } catch {
-    return null; // a missing photo still leaves the garment its colour
-  }
-}
 
 /** Dress one of the built-in 3D bodies in your own clothes. */
 export default function StudioScreen() {
   const t = useTheme();
+  const router = useRouter();
+  const { busy, run } = useAction();
   const params = useLocalSearchParams<{ outfit?: string; garment?: string }>();
   const { garments, outfits, prefs } = useDb();
   const [selected, setSelected] = useState<string[] | null>(null);
   const [model, setModel] = useState<string | null>(null);
   const [view, setView] = useState({ angle: 0, turn: 0 });
-  const [failed, setFailed] = useState(false);
-  const onFail = useCallback(async () => setFailed(true), []);
+  const [figure, setFigure] = useState<FigureState>('building');
+  const onState = useCallback(async (state: FigureState) => setFigure(state), []);
+  /** A new number starts the 3D view afresh. */
+  const [attempt, setAttempt] = useState(0);
   const { height } = useWindowDimensions();
   const { bottom } = useSafeAreaInsets();
   const [picking, setPicking] = useState(false);
-  const [items, setItems] = useState<WornItem[]>([]);
-  const photos = useRef(new Map<string, string | null>());
+  const [items, setItems] = useState<WornItem[] | null>(null);
+  const photos = useRef(new Map<string, Promise<string | null>>());
 
   const fetcher = useCallback(async () => {
     const [all, retired, outfit, savedModel] = await Promise.all([
@@ -66,9 +61,11 @@ export default function StudioScreen() {
         const shape = shapeFor(g.class_id);
         if (!shape) continue;
         const path = g.image_path;
-        if (path && !photos.current.has(path)) photos.current.set(path, await photoData(path));
-        const swatch = COLOR_SWATCHES.find((c) => c.name.toLowerCase() === g.color?.trim().toLowerCase());
-        next.push({ id: g.id, shape, photo: path ? (photos.current.get(path) ?? null) : null, color: swatch?.hex ?? '#b8afa3' });
+        // The promise is kept, so quick taps never read the same photo twice.
+        if (path && !photos.current.has(path)) photos.current.set(path, photoData(path, 512));
+        const photo = path ? await photos.current.get(path)! : null;
+        if (!current) return;
+        next.push({ id: g.id, shape, photo, color: garmentHex(g.color) });
       }
       if (current) setItems(next);
     })();
@@ -77,13 +74,42 @@ export default function StudioScreen() {
     };
   }, [worn]);
 
+  const body = bodyModel(model ?? data?.savedModel);
+  const viewHeight = Math.round(Math.min(440, height * 0.5));
+  // Remembered, because every render of a web view component sends all the photos across again.
+  const mannequin = useMemo(
+    () => (
+      <Mannequin3D
+        key={attempt}
+        body={body}
+        items={items ?? NOTHING}
+        angle={view.angle}
+        turn={view.turn}
+        onState={onState}
+        skin="#d9cbbd"
+        dom={{ scrollEnabled: false, style: { height: viewHeight - 2, backgroundColor: 'transparent' } }}
+      />
+    ),
+    [attempt, body, items, view, onState, viewHeight],
+  );
+
   if (error) return <Screen><LoadError message={error} onRetry={reload} /></Screen>;
   if (!data) return <LoadingView />;
 
-  const body = bodyModel(model ?? data.savedModel);
+  const failed = figure === 'failed';
+  const building = figure === 'building' || (!items && !failed);
   const hidden = worn.filter((g) => !shapeFor(g.class_id));
 
-  const viewHeight = Math.round(Math.min(440, height * 0.5));
+  const save = () =>
+    void run(async () => {
+      const id = newId();
+      const ts = nowIso();
+      await outfits.create(
+        { id, name: `Look ${formatDay(toDateKey(new Date()))}`, notes: null, occasion: null, created_at: ts, updated_at: ts },
+        worn.map((g) => g.id),
+      );
+      router.replace(`/outfit/${id}`);
+    }, 'Could not save the outfit');
 
   // The 3D view stays outside the scroll area, so turning the body never fights the page.
   return (
@@ -95,20 +121,31 @@ export default function StudioScreen() {
           accessibilityLabel={
             failed
               ? 'The 3D preview cannot be drawn on this phone'
-              : `3D preview of a ${body.label.toLowerCase()} body wearing ${worn.length ? worn.map(garmentLabel).join(', ') : 'nothing yet'}`
+              : `${building ? 'Building the ' : ''}3D preview of a ${body.label.toLowerCase()} body wearing ${worn.length ? worn.map(garmentLabel).join(', ') : 'nothing yet'}`
           }
+          accessibilityState={{ busy: building }}
           style={{ height: viewHeight, borderRadius: radius.lg, borderWidth: 1, borderColor: t.border, backgroundColor: t.bgElevated, overflow: 'hidden' }}
         >
-          <Mannequin3D
-            body={body}
-            items={items}
-            angle={view.angle}
-            turn={view.turn}
-            onFail={onFail}
-            skin="#c9b8a6"
-            dom={{ scrollEnabled: false, style: { height: viewHeight - 2, backgroundColor: 'transparent' } }}
-          />
+          {mannequin}
         </View>
+        {/* Beside the view above, not in it: a screen reader reads that one as a single picture. */}
+        <View pointerEvents="none" accessibilityLiveRegion="polite" style={{ position: 'absolute', top: spacing.lg, left: 0, right: 0, alignItems: 'center' }}>
+          {building ? (
+            <View accessible accessibilityLabel="Building the 3D preview" style={{ backgroundColor: t.accentSoft, borderRadius: radius.pill, paddingHorizontal: spacing.md, paddingVertical: spacing.xs }}>
+              <AppText variant="caption" color={t.text}>Building…</AppText>
+            </View>
+          ) : null}
+        </View>
+        {failed ? (
+          <Button
+            title="Try again"
+            variant="secondary"
+            onPress={() => {
+              setFigure('building');
+              setAttempt((n) => n + 1);
+            }}
+          />
+        ) : null}
 
         <View style={{ flexDirection: 'row', justifyContent: 'center', gap: spacing.sm }}>
           {ANGLES.map(([label, value]) => (
@@ -119,6 +156,8 @@ export default function StudioScreen() {
 
       <ScrollView contentContainerStyle={{ padding: spacing.lg, gap: spacing.lg, paddingBottom: spacing.xxl + bottom }}>
       <Button title={worn.length ? 'Change clothes' : 'Choose clothes'} onPress={() => setPicking(true)} />
+      {/* Only a look changed here: an outfit opened as it is saved already exists. */}
+      {selected && worn.length >= 2 ? <Button title="Save as outfit" variant="secondary" onPress={save} loading={busy} /> : null}
       {hidden.length ? (
         <AppText variant="caption" color={t.muted}>
           Not shown in 3D: {hidden.map(garmentLabel).join(', ')}.
@@ -144,7 +183,7 @@ export default function StudioScreen() {
       </View>
 
       <AppText variant="caption" color={t.muted}>
-        A preview of colour and combination, not of size or fit. Lay a garment flat on a plain background for the best result. Photos stay on this phone.
+        A preview of colour and combination, not of size or fit. Lay a garment flat on a plain background of a different colour for the best result. Photos stay on this phone.
       </AppText>
 
       <GarmentPicker

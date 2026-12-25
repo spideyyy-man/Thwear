@@ -1,13 +1,13 @@
-import React, { useEffect, useState } from 'react';
-import { View } from 'react-native';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { AccessibilityInfo, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { useDb } from '../src/providers/DatabaseProvider';
-import { AppText, Button, Card, EmptyState, Rule, Screen, ScreenHeader, SectionHeader, Skeleton, TextField } from '../src/components/ui';
+import { AppText, Button, Card, EmptyState, Rule, Screen, SectionHeader, Skeleton, TextField } from '../src/components/ui';
 import { GarmentThumb } from '../src/components/GarmentThumb';
 import { OutfitComposition } from '../src/components/OutfitComposition';
 import { FadeIn, PressableScale } from '../src/components/motion';
-import { LoadError, errorText } from '../src/components/screen-helpers';
+import { LoadError, useLoad } from '../src/components/screen-helpers';
 import { numeric, spacing, useTheme } from '../src/theme';
 import { garmentLabel } from '../src/features/garments/display';
 import { classById, prettyName } from '../src/taxonomy/taxonomy';
@@ -23,6 +23,8 @@ interface Results {
 /** How many matches of each kind to draw before the list stops; the count line says there are more. */
 const LIMIT = 25;
 
+const count = (n: number, thing: string) => `${n} ${thing}${n === 1 ? '' : 's'}`;
+
 /**
  * One search across the whole wardrobe: garments by name, colour, category and brand, and outfits by
  * name and notes. Both queries already exist for the closet and the outfit list, so nothing is stored
@@ -33,38 +35,36 @@ export default function SearchScreen() {
   const router = useRouter();
   const { garments, outfits } = useDb();
   const [query, setQuery] = useState('');
-  const [results, setResults] = useState<Results | null>(null);
-  const [failure, setFailure] = useState<string | null>(null);
-  const [attempt, setAttempt] = useState(0);
-  const term = query.trim();
-
+  const [term, setTerm] = useState('');
+  const typed = query.trim();
   useEffect(() => {
-    if (!term) {
-      setResults(null);
-      setFailure(null);
-      return;
-    }
-    let cancelled = false;
-    const timer = setTimeout(() => {
-      Promise.all([garments.query({ search: term, sort: 'recent' }), outfits.listSummaries({ search: term })]).then(
-        ([g, o]) => {
-          if (cancelled) return;
-          setResults({ term, garments: g, outfits: o });
-          setFailure(null);
-        },
-        (e) => {
-          if (!cancelled) setFailure(errorText(e));
-        },
-      );
-    }, 180);
-    return () => {
-      cancelled = true;
-      clearTimeout(timer);
-    };
-  }, [term, attempt, garments, outfits]);
+    if (!typed) return setTerm('');
+    const timer = setTimeout(() => setTerm(typed), 180);
+    return () => clearTimeout(timer);
+  }, [typed]);
+
+  const fetcher = useCallback(async (): Promise<Results | null> => {
+    if (!term) return null;
+    const [g, o] = await Promise.all([garments.query({ search: term, sort: 'recent', limit: -1 }), outfits.listSummaries({ search: term })]);
+    return { term, garments: g, outfits: o };
+  }, [term, garments, outfits]);
+  const { data: results, error, reload } = useLoad(fetcher);
+
+  // Said once per search, not again each time the same results are refreshed.
+  const announced = useRef('');
+  useEffect(() => {
+    if (announced.current === (results?.term ?? '')) return;
+    announced.current = results?.term ?? '';
+    if (!results) return;
+    const found = [
+      results.garments.length && count(results.garments.length, 'garment'),
+      results.outfits.length && count(results.outfits.length, 'outfit'),
+    ].filter(Boolean).join(', ');
+    AccessibilityInfo.announceForAccessibility?.(found || 'Nothing matches');
+  }, [results]);
 
   // A finished search for an older term must not be shown under a newer one.
-  const current = results && results.term === term ? results : null;
+  const current = results && results.term === typed ? results : null;
   const shownGarments = current?.garments.slice(0, LIMIT) ?? [];
   const shownOutfits = current?.outfits.slice(0, LIMIT) ?? [];
   const empty = current != null && current.garments.length === 0 && current.outfits.length === 0;
@@ -116,7 +116,7 @@ export default function SearchScreen() {
   return (
     <Screen scroll>
       <FadeIn style={{ gap: spacing.lg }}>
-        <ScreenHeader rule title="Search" subtitle="Garments and outfits, on this device" />
+        <AppText variant="lede" color={t.muted}>Garments and outfits, on this device</AppText>
         <TextField
           clearable
           value={query}
@@ -127,9 +127,9 @@ export default function SearchScreen() {
           autoCapitalize="none"
         />
 
-        {failure ? <LoadError message={failure} onRetry={() => { setFailure(null); setAttempt((n) => n + 1); }} /> : null}
+        {error && typed ? <LoadError message={error} onRetry={reload} /> : null}
 
-        {term === '' ? (
+        {typed === '' ? (
           <Card style={{ gap: spacing.sm }}>
             <AppText variant="body">Find anything you own.</AppText>
             <AppText variant="caption" color={t.muted}>
@@ -143,10 +143,10 @@ export default function SearchScreen() {
           <EmptyState
             icon="search-outline"
             title="Nothing matches"
-            message={`No garment or outfit matches “${term}”.`}
+            message={`No garment or outfit matches “${typed}”.`}
             action={<Button title="Clear search" variant="secondary" onPress={() => setQuery('')} />}
           />
-        ) : !current ? (
+        ) : !current ? error ? null : (
           <View style={{ gap: spacing.sm }}>
             <Skeleton height={62} />
             <Skeleton height={62} />

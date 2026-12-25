@@ -2,19 +2,20 @@
 
 ## Automated checks (current)
 
-| Check | Command | Result |
-|---|---|---|
-| Typecheck | `npm run typecheck` | clean (`tsc --noEmit`) |
-| Data-layer and logic checks | `npm test` | **270** checks passed |
-| Feature checks (planner, insights, backup, scale) | `npm test` | **40** checks passed |
-| Screen tests (real SQLite) | `npm run test:screens` | **21** passed |
-| Android bundle | `npx expo export --platform android` | succeeds (Metro `.hbc`) |
+| Check | Command |
+|---|---|
+| Typecheck | `npm run typecheck` |
+| Data, feature and area checks (real SQLite) | `npm test` |
+| Screen tests (real SQLite) | `npm run test:screens` |
+| Android bundle | `npx expo export --platform android` |
 
-Scale (Node, not a phone): 1,500 garments, 400 outfits, 1,095 wear days. Warm median of three:
+All of them run on a computer. None replaces the phone checklist below.
+
+Scale, measured earlier (Node, not a phone): 1,500 garments, 400 outfits, 1,095 wear days. Warm median of three:
 closet query 8 ms, outfit list 82 ms, insights 13 ms, bulk update 64 ms, backup 61 ms (budget < 1 s each).
 
 ## Editorial UI pass
-The interface was rebuilt on one token set (`src/theme`) and one component kit (`src/components/ui.tsx`): warm paper and ink, serif headings, hairline rules, square edges, tabular numerals for every stat, and a single `scrim` token for controls over photos. Every screen and shared component was swept for raw colours, font sizes and ad-hoc borders. This is a source-level audit: typecheck, tests and the Android bundle all pass, but the visual result has not been seen on a device.
+The interface was rebuilt on one token set (`src/theme`) and one component kit (`src/components/ui.tsx`): cool neutrals with one violet accent, Fraunces headlines, soft corners, hairline rules, tabular numerals for every stat, and a single `scrim` token for controls over photos. Every screen and shared component was swept for raw colours, font sizes and ad-hoc borders. This is a source-level audit with a browser preview; the visual result has not been seen on a device.
 
 - [ ] Type scale, spacing rhythm and rules read as one system on Home, Closet, Insights and Profile
 - [ ] Light and dark both keep text legible on the `card` surface; `faint` placeholders still readable
@@ -74,7 +75,9 @@ The browser cannot run photo files, camera, pickers or system dialogs.
 - [ ] Profile: Light, Dark and System switch the colours, and survive an app restart
 - [ ] Back with unsaved edits asks first; after saving it does not
 - [ ] **Back up** to a folder; open the ZIP on a computer
-- [ ] **Delete all data**, then **restore** that ZIP; photos, plans and purchase fields return
+- [ ] **Delete all data**: the app's cache holds no photos afterwards, and the camera, gallery and crop still work
+- [ ] Then **restore** that ZIP; photos, plans and purchase fields return
+- [ ] With "Don't keep activities" on, pick or take a photo for import: it is offered again when the app returns
 - [ ] **Add** a second backup: nothing already on the phone changes
 - [ ] Restore a non-backup file: clear error, nothing changed
 - [ ] Android back button in closet selection and camera
@@ -91,14 +94,14 @@ The browser cannot run photo files, camera, pickers or system dialogs.
 - [ ] Export the wear log: the newest day is first and each day's clothes sit in one cell
 - [ ] Cancel the folder picker: nothing is written and no error appears
 - [ ] Export on an empty app: "Nothing to export yet" appears and no file is created
-- [ ] Open an outfit and tap **Share outfit**: the system share sheet opens with the text (name, occasion, clothes) and nothing is sent on its own; no photo is attached
+- [ ] Open an outfit and tap **Share outfit**: the system share sheet opens and nothing is sent on its own. **Share outfit** sends text only; **Share picture** sends one image of the clothes
 - [ ] Give a packing list a start date a few days out and leave it partly unpacked: Home shows **Pack for <trip>** with `In N days · X of Y packed`; tick everything or let the trip end and the row goes
 - [ ] A name or note with an accent (e.g. "Café") opens correctly in Excel instead of mojibake
 - [ ] Closet: "Never worn" and "Not worn in 6 months" return the right garments; "Least worn" and "Cost per wear" reorder the grid
 - [ ] Put a garment in laundry: its screen shows "Since … · 0 days"; leave it overnight and the count reads 1; mark it available and the row disappears
 - [ ] Change a planned day's wear and confirm the conflict prompt appears
 - [ ] No screen mentions detection or a model
-- [ ] 3D try-on draws in the installed release build (packaged in the 1.2.0 APK, never run); drag rotates; each body can be chosen
+- [ ] 3D try-on draws in the installed release build (in the 1.2.0 APK and later, never run); drag rotates; each body can be chosen
 - [ ] 3D try-on shows a real garment photo, with a plain background cut away
 - [ ] TalkBack reads the new field names, checkbox states and the Undo announcement
 - [ ] Icon on the home screen and splash screen, light and dark
@@ -108,9 +111,6 @@ The browser cannot run photo files, camera, pickers or system dialogs.
 
 Back up nothing important on a first run until export and restore have passed on your phone.
 
-## Blocked (needs a native build)
-A true home-screen widget and sharing an outfit as an image (photo attachment) both require a native
-module or a config plugin plus an installable build. This workspace has no `eas.json` and no signed
-build has ever been produced, so neither is implemented or faked. What ships instead is the on-screen
-**Pack for <trip>** row on Home and a text-only **Share outfit** using React Native's built-in
-`Share.share`. These two items are tracked as blocked, not as pending work.
+## Not implemented or not verified
+A home-screen widget is not implemented. Picture sharing is implemented but untested on a phone. No APK
+signed with the release key has been verified.

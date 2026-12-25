@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Alert, BackHandler, Linking, Pressable, View } from 'react-native';
+import { Alert, AppState, BackHandler, Linking, Pressable, View } from 'react-native';
 import { Image } from 'expo-image';
 import { CameraView, useCameraPermissions, type CameraType } from 'expo-camera';
 import { StatusBar } from 'expo-status-bar';
@@ -18,12 +18,20 @@ import { pushCapturedPhotos, type CapturedPhoto } from '../../src/features/inges
 export default function CameraScreen() {
   const t = useTheme();
   const router = useRouter();
-  const [permission, requestPermission] = useCameraPermissions();
+  const [permission, requestPermission, checkPermission] = useCameraPermissions();
   const cameraRef = useRef<CameraView>(null);
   const [facing, setFacing] = useState<CameraType>('back');
   const [busy, setBusy] = useState(false);
   const [review, setReview] = useState<CapturedPhoto | null>(null);
   const [session, setSession] = useState<CapturedPhoto[]>([]);
+
+  // The camera may have been allowed in Settings while we were away.
+  const granted = permission?.granted;
+  useEffect(() => {
+    if (granted) return;
+    const sub = AppState.addEventListener('change', (state) => state === 'active' && void checkPermission());
+    return () => sub.remove();
+  }, [granted, checkPermission]);
 
   // Android hardware back: dismiss a review shot first, otherwise run the same guarded cancel as the
   // close button (confirming before discarding unsaved captures) instead of silently popping the screen.

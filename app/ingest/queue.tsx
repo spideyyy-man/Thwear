@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Alert, View } from 'react-native';
+import { AccessibilityInfo, Alert, View } from 'react-native';
 import { Image } from 'expo-image';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useUndo } from '../../src/components/Undo';
@@ -8,11 +8,13 @@ import { AppText, Button, Field, EmptyState, LoadingView, Rule, Screen, TextFiel
 import { ClassPicker } from '../../src/components/ClassPicker';
 import { ColorPicker } from '../../src/components/ColorPicker';
 import { Suggestions } from '../../src/components/Suggestions';
+import { FadeIn, flyToCloset } from '../../src/components/motion';
 import { LoadError, confirmDestructive, errorText, useLoad, useUnsavedGuard } from '../../src/components/screen-helpers';
 import { numeric, radius, spacing, useTheme } from '../../src/theme';
 import { newId, nowIso } from '../../src/services/ids';
 import { ImageService } from '../../src/services/images';
 import { validateGarment } from '../../src/features/garments/validation';
+import { garmentLabel } from '../../src/features/garments/display';
 import type { IngestionListItem } from '../../src/features/ingestion/types';
 
 /**
@@ -41,6 +43,9 @@ export default function ImportQueueScreen() {
   const [material, setMaterial] = useState('');
 
   const options = useLoad(useCallback(() => garments.filterOptions(), [garments]));
+  const twins = useLoad(
+    useCallback(() => (classId && color.trim() ? garments.similar(classId, color) : Promise.resolve([])), [garments, classId, color]),
+  );
   // What the previous garment was, so a batch of similar clothes is not typed over and over.
   const [last, setLast] = useState<{ classId: number | null; color: string; brand: string; material: string } | null>(null);
   const sameAsLast = () => {
@@ -157,6 +162,8 @@ export default function ImportQueueScreen() {
       setLast({ classId, color, brand, material });
       setQueue((prev) => (prev ?? []).filter((r) => r.id !== current.id));
       options.reload();
+      flyToCloset();
+      AccessibilityInfo.announceForAccessibility?.(remaining > 1 ? `Garment added. ${remaining - 1} to go.` : 'Garment added. Import finished.');
     } catch (e) {
       Alert.alert('Could not save', errorText(e));
     } finally {
@@ -198,12 +205,13 @@ export default function ImportQueueScreen() {
 
   return (
     <Screen
+      key={current.id} // each photo starts at the top of the page
       scroll
       footer={<Button title={remaining > 1 ? 'Save and next' : 'Save garment'} onPress={() => void save()} loading={saving} />}
     >
       <View style={{ gap: spacing.sm }}>
         <AppText variant="caption" color={t.muted} style={numeric}>
-          Photo 1 of {remaining}
+          {`${saved} added, ${remaining} to go`}
         </AppText>
         <AppText variant="caption" color={t.muted}>
           Category and colour are all a garment needs. Add the rest later if you want.
@@ -211,13 +219,9 @@ export default function ImportQueueScreen() {
         <Rule />
       </View>
 
-      <View style={{ borderWidth: 1, borderColor: t.border, borderRadius: radius.lg, overflow: 'hidden', backgroundColor: t.bgElevated }}>
-        <Image
-          source={{ uri: current.original_path }}
-          style={{ width: '100%', aspectRatio: 3 / 4, backgroundColor: t.bgElevated }}
-          contentFit="contain"
-        />
-      </View>
+      <FadeIn style={{ borderWidth: 1, borderColor: t.border, borderRadius: radius.lg, overflow: 'hidden', backgroundColor: t.bgElevated }}>
+        <Image source={{ uri: current.original_path }} style={{ width: '100%', height: 260 }} contentFit="contain" />
+      </FadeIn>
 
       <View style={{ gap: spacing.lg }}>
         {last && !dirty ? <Button title="Same as last" variant="secondary" onPress={sameAsLast} /> : null}
@@ -228,6 +232,13 @@ export default function ImportQueueScreen() {
           <ColorPicker value={color} onChange={setColor} />
           <TextField value={color} onChangeText={setColor} placeholder="Or type a custom colour" />
         </Field>
+        {twins.data?.length ? (
+          <View accessibilityLiveRegion="polite">
+            <AppText variant="caption" color={t.muted}>
+              You already own {twins.data.length} like this: {twins.data.slice(0, 3).map(garmentLabel).join(', ')}.
+            </AppText>
+          </View>
+        ) : null}
         <Field label="Name">
           <TextField value={name} onChangeText={setName} placeholder="Optional, e.g. Navy Oxford Shirt" />
         </Field>

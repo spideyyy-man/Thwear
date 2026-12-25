@@ -11,7 +11,8 @@ password the same bytes are encrypted and the name ends `.zip.enc` (see below).
 
 Tables, in insert order: `ingestion_records`, `garments`, `garment_attributes`, `image_metadata`,
 `outfits`, `outfit_garments`, `outfit_plans`, `wear_log`, `wear_log_garments`, `collections`,
-`collection_outfits` (both since schema 8; older backups lack them), `preferences`, `wishlist` (since schema 14).
+`collection_outfits` (both since schema 8; older backups lack them), `preferences`, `wishlist` (since schema 14),
+`blocked_pairs` (since schema 15).
 Taxonomy tables are seeded by the app and are not included. There are no credentials in the app.
 
 Photo path columns hold the asset name (`assets/3.jpg`), or `missing/<n>` for a photo that was already
@@ -35,7 +36,7 @@ gone from the device at export time.
 Records already on the device are never changed. A backup record is skipped when the device has the
 same id, the same photo (content hash), a plan or wear record on the same day, the same collection
 name or the same preference key. Child records follow their parent: nothing is attached to an outfit
-or garment the device already had.
+or garment the device already had. A blocked pair is added only when at least one of its garments is new.
 
 ## Encryption
 

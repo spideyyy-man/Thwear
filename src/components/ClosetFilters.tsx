@@ -83,7 +83,7 @@ export function ClosetFilters({
       <SafeAreaView style={{ flex: 1, backgroundColor: t.bg }}>
         <View style={{ gap: spacing.md, paddingHorizontal: spacing.lg, paddingTop: spacing.lg }}>
           <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-            <AppText variant="title" header>Filter</AppText>
+            <AppText variant="title" header style={{ flex: 1 }}>Filter</AppText>
             <Button title="Reset" variant="ghost" onPress={() => onChange(NO_FILTERS)} />
           </View>
           <Rule />

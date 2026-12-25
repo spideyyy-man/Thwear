@@ -1,5 +1,5 @@
 import React, { useCallback, useRef, useState } from 'react';
-import { Alert, FlatList, View } from 'react-native';
+import { Alert, FlatList, ScrollView, View } from 'react-native';
 import { useRouter, useScrollToTop } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useDb } from '../../src/providers/DatabaseProvider';
@@ -17,6 +17,15 @@ const SORTS: { key: OutfitSort; label: string }[] = [
   { key: 'created', label: 'Created' },
   { key: 'worn', label: 'Recently worn' },
 ];
+
+/** One scrolling line of chips that runs to both screen edges. */
+const chipRow = {
+  horizontal: true,
+  showsHorizontalScrollIndicator: false,
+  keyboardShouldPersistTaps: 'handled',
+  style: { marginHorizontal: -spacing.lg },
+  contentContainerStyle: { gap: spacing.sm, paddingHorizontal: spacing.lg },
+} as const;
 
 export default function OutfitsScreen() {
   const t = useTheme();
@@ -42,6 +51,8 @@ export default function OutfitsScreen() {
   const list = useRef<FlatList>(null);
   useScrollToTop(list);
   const filtered = search.trim() !== '' || occasion != null || collectionId != null;
+  const at = SORTS.findIndex((s) => s.key === sort);
+  const [sortedBy, nextSort] = [SORTS[at]!, SORTS[(at + 1) % SORTS.length]!];
   const group = data?.groups.find((g) => g.id === collectionId);
 
   return (
@@ -85,21 +96,19 @@ export default function OutfitsScreen() {
                 ) : null}
               </View>
             ) : null}
-            <AppText variant="eyebrow" color={t.muted}>Show</AppText>
-            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm }}>
-              <Chip label="Archived" selected={archivedView} onPress={() => setArchivedView(!archivedView)} />
-            </View>
-            <AppText variant="eyebrow" color={t.muted}>Occasion and order</AppText>
-            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm }}>
+            <ScrollView {...chipRow}>
               {OCCASIONS.map((o) => (
                 <Chip key={o} label={o} selected={occasion === o} onPress={() => setOccasion(occasion === o ? null : o)} />
               ))}
-            </View>
-            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm }}>
-              {SORTS.map((s) => (
-                <Chip key={s.key} label={s.label} selected={sort === s.key} onPress={() => setSort(s.key)} />
-              ))}
-            </View>
+              <Chip label="Archived" selected={archivedView} onPress={() => setArchivedView(!archivedView)} />
+            </ScrollView>
+            <Button
+              title={`Sort: ${sortedBy.label}`}
+              accessibilityLabel={`Sort: ${sortedBy.label}. Changes to ${nextSort.label}`}
+              variant="ghost"
+              onPress={() => setSort(nextSort.key)}
+              style={{ alignSelf: 'flex-start', marginLeft: -spacing.lg, marginVertical: -spacing.sm }}
+            />
           </View>
         }
         ListEmptyComponent={

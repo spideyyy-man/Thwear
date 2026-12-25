@@ -62,7 +62,7 @@ export default function HistoryScreen() {
           >
             <Card style={{ flexDirection: 'row', gap: spacing.md, alignItems: 'center', paddingVertical: spacing.md }}>
               <View style={{ borderWidth: 1, borderColor: t.border, borderRadius: radius.md, overflow: 'hidden' }}>
-                <GarmentThumb uri={r.original_path} style={{ width: 56, borderRadius: 0 }} iconSize={20} />
+                <GarmentThumb uri={r.original_path} style={{ width: 56, borderRadius: 0, borderWidth: 0 }} iconSize={20} />
               </View>
               <View style={{ flex: 1, gap: spacing.xxs }}>
                 <AppText variant="label">{r.source === 'camera' ? 'Camera' : 'Gallery'}</AppText>

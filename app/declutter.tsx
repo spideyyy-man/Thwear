@@ -1,8 +1,9 @@
 import React, { useCallback } from 'react';
-import { Pressable, View } from 'react-native';
+import { FlatList, Pressable, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { useDb } from '../src/providers/DatabaseProvider';
-import { AppText, Button, Card, EmptyState, LoadingView, Screen } from '../src/components/ui';
+import { AppText, Card, Chip, EmptyState, LoadingView, Screen } from '../src/components/ui';
 import { GarmentThumb } from '../src/components/GarmentThumb';
 import { LoadError, confirmDestructive, useAction, useLoad } from '../src/components/screen-helpers';
 import { spacing, useTheme } from '../src/theme';
@@ -16,7 +17,8 @@ export default function DeclutterScreen() {
   const t = useTheme();
   const router = useRouter();
   const { garments } = useDb();
-  const { busy, run } = useAction();
+  const { run } = useAction();
+  const { bottom } = useSafeAreaInsets();
 
   const fetcher = useCallback(async () => {
     const today = toDateKey(new Date());
@@ -38,40 +40,52 @@ export default function DeclutterScreen() {
       change(() => garments.retire(g.id, reason, nowIso())),
     );
 
-  return (
-    <Screen scroll>
-      {data.length === 0 ? (
+  if (data.length === 0) {
+    return (
+      <Screen>
         <EmptyState icon="sparkles-outline" title="Nothing to review" message="Clothes not worn for a year, or never worn after three months, show up here." />
-      ) : (
-        <View style={{ gap: spacing.md }}>
+      </Screen>
+    );
+  }
+
+  return (
+    <Screen padded={false}>
+      <FlatList
+        data={data}
+        keyExtractor={(g) => g.id}
+        initialNumToRender={6}
+        windowSize={5}
+        showsVerticalScrollIndicator={false}
+        contentContainerStyle={{ padding: spacing.lg, paddingBottom: spacing.xxl + bottom, gap: spacing.md }}
+        ListHeaderComponent={
           <AppText variant="caption" color={t.muted}>
             {data.length} to review: not worn for a year, or never worn after three months.
           </AppText>
-          {data.map((g) => (
-            <Card key={g.id} style={{ gap: spacing.md }}>
-              <Pressable
-                onPress={() => router.push(`/garment/${g.id}`)}
-                accessibilityRole="button"
-                style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.md }}
-              >
-                <GarmentThumb uri={g.image_path} style={{ width: 64 }} />
-                <View style={{ flex: 1, gap: spacing.xxs }}>
-                  <AppText variant="heading">{garmentLabel(g)}</AppText>
-                  <AppText variant="caption" color={t.muted}>
-                    {g.last_worn ? `Last worn ${formatIsoDate(g.last_worn)}` : 'Never worn'}
-                  </AppText>
-                </View>
-              </Pressable>
-              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm }}>
-                <Button title="Keep" variant="secondary" disabled={busy} onPress={() => change(() => garments.setAttributes(g.id, { kept_at: toDateKey(new Date()) }))} />
-                <Button title="Donate" variant="ghost" disabled={busy} onPress={() => retire(g, 'Donated')} />
-                <Button title="Sell" variant="ghost" disabled={busy} onPress={() => retire(g, 'Sold')} />
-                <Button title="Discard" variant="ghost" disabled={busy} onPress={() => retire(g, 'Discarded')} />
+        }
+        renderItem={({ item: g }) => (
+          <Card style={{ gap: spacing.md }}>
+            <Pressable
+              onPress={() => router.push(`/garment/${g.id}`)}
+              accessibilityRole="button"
+              style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.md }}
+            >
+              <GarmentThumb uri={g.image_path} style={{ width: 64 }} />
+              <View style={{ flex: 1, gap: spacing.xxs }}>
+                <AppText variant="heading">{garmentLabel(g)}</AppText>
+                <AppText variant="caption" color={t.muted}>
+                  {g.last_worn ? `Last worn ${formatIsoDate(g.last_worn)}` : 'Never worn'}
+                </AppText>
               </View>
-            </Card>
-          ))}
-        </View>
-      )}
+            </Pressable>
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm }}>
+              <Chip label="Keep" onPress={() => change(() => garments.setAttributes(g.id, { kept_at: toDateKey(new Date()) }))} />
+              <Chip label="Donate" onPress={() => retire(g, 'Donated')} />
+              <Chip label="Sell" onPress={() => retire(g, 'Sold')} />
+              <Chip label="Discard" onPress={() => retire(g, 'Discarded')} />
+            </View>
+          </Card>
+        )}
+      />
     </Screen>
   );
 }

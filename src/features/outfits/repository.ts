@@ -180,12 +180,15 @@ export class OutfitRepository {
     return { orphanImagePath: await this.unreferenced(row?.image_path ?? null) };
   }
 
-  /** Point an outfit at a new photo file (or clear it); returns the old file if nothing else uses it. */
-  async setImage(id: string, path: string | null, updatedAt: string): Promise<{ orphanImagePath: string | null }> {
+  /**
+   * Point an outfit at a new photo file (or clear it). Returns the path it had, for Undo, and the same
+   * path as an orphan if nothing else uses it.
+   */
+  async setImage(id: string, path: string | null, updatedAt: string): Promise<{ previousPath: string | null; orphanImagePath: string | null }> {
     const row = await this.db.getFirstAsync<{ image_path: string | null }>('SELECT image_path FROM outfits WHERE id = ?', [id]);
     if (!row) throw new Error('Outfit not found.');
     await this.db.runAsync('UPDATE outfits SET image_path = ?, updated_at = ? WHERE id = ?', [path, updatedAt, id]);
-    return { orphanImagePath: await this.unreferenced(row.image_path) };
+    return { previousPath: row.image_path, orphanImagePath: await this.unreferenced(row.image_path) };
   }
 
   /** Take an outfit out of the list without destroying its history, plans or photo. */

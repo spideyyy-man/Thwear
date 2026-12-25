@@ -9,6 +9,9 @@ import { createBackup, inspectBackup, mergeBackup, restoreBackup, type BackupFil
 import { decryptingReader, encryptingWriter, isEncrypted } from './crypto';
 import type { ByteReader } from './zip';
 
+const RESTORE_COPY = 'restore.bin';
+const BACKUP_PREFIX = 'wardrobe-backup-';
+
 const files: BackupFiles = {
   async readFile(path) {
     const file = new File(path);
@@ -53,6 +56,9 @@ export async function exportBackup(
   now: Date,
   password: string,
 ): Promise<{ name: string; manifest: Manifest } | null> {
+  // The archive is built on the phone first, and photos hardly compress: refuse before a long wait.
+  const photos = new Directory(ImageService.root);
+  if (Paths.availableDiskSpace < (photos.exists ? (photos.size ?? 0) : 0) + 10 * 1024 * 1024) throw new Error('No space left on device');
   let folder: Directory;
   try {
     folder = await Directory.pickDirectoryAsync();
@@ -60,7 +66,7 @@ export async function exportBackup(
     if (/cancel/i.test(String(e))) return null;
     throw e;
   }
-  const name = `wardrobe-backup-${now.toISOString().replace(/[:.]/g, '-')}${password ? '.zip.enc' : '.zip'}`;
+  const name = `${BACKUP_PREFIX}${now.toISOString().replace(/[:.]/g, '-')}${password ? '.zip.enc' : '.zip'}`;
   const temp = new File(Paths.cache, name);
   temp.create({ overwrite: true });
   try {
@@ -95,10 +101,26 @@ const withContents = <T>(file: File, password: string, use: (r: ByteReader) => P
 export async function pickBackup(): Promise<{ file: File; encrypted: boolean } | null> {
   const picked = await File.pickFileAsync({ mimeTypes: ['application/zip', 'application/octet-stream'] });
   if (picked.canceled) return null;
-  const local = new File(Paths.cache, 'restore.bin');
+  const local = new File(Paths.cache, RESTORE_COPY);
   if (local.exists) local.delete();
-  await picked.result.copy(local);
-  return { file: local, encrypted: await withReader(local, isEncrypted) };
+  try {
+    await picked.result.copy(local);
+    return { file: local, encrypted: await withReader(local, isEncrypted) };
+  } catch (e) {
+    if (local.exists) local.delete();
+    throw e;
+  }
+}
+
+/** A backup or restore that Android cut short leaves a readable copy of everything in the cache. */
+export function clearLeftovers(): void {
+  try {
+    for (const item of Paths.cache.list()) {
+      if (item instanceof File && (item.name === RESTORE_COPY || item.name.startsWith(BACKUP_PREFIX))) item.delete();
+    }
+  } catch (e) {
+    console.warn('Could not clear old backup copies', e);
+  }
 }
 
 /** Validate all of it without changing anything. */
@@ -110,13 +132,17 @@ export async function openBackup(file: File, password: string): Promise<Manifest
 const restoreStamp = () => `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 
 export async function replaceWithBackup(db: SQLiteDB, file: File, password: string): Promise<Manifest> {
-  const manifest = await withContents(file, password, (r) => restoreBackup(db, files, r, ImageService.root, restoreStamp()));
-  file.delete();
-  return manifest;
+  try {
+    return await withContents(file, password, (r) => restoreBackup(db, files, r, ImageService.root, restoreStamp()));
+  } finally {
+    if (file.exists) file.delete();
+  }
 }
 
 export async function addFromBackup(db: SQLiteDB, file: File, password: string) {
-  const added = await withContents(file, password, (r) => mergeBackup(db, files, r, ImageService.root, restoreStamp()));
-  file.delete();
-  return added;
+  try {
+    return await withContents(file, password, (r) => mergeBackup(db, files, r, ImageService.root, restoreStamp()));
+  } finally {
+    if (file.exists) file.delete();
+  }
 }

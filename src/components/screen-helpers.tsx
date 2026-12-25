@@ -1,6 +1,6 @@
 /** Shared screen behaviour: focus loading with a visible error, safe actions, unsaved-change guard. */
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Alert, AppState } from 'react-native';
+import { Alert, AppState, Linking } from 'react-native';
 import { useFocusEffect, useNavigation, usePreventRemove } from 'expo-router';
 import { Button, EmptyState } from './ui';
 
@@ -8,7 +8,11 @@ const listeners = new Set<() => void>();
 /** Tell the visible screen that stored data changed behind its back (undo). */
 export const dataChanged = () => listeners.forEach((l) => l());
 
-export const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
+export const errorText = (e: unknown) => {
+  const text = e instanceof Error ? e.message : String(e);
+  // What Android and SQLite each say when storage runs out.
+  return /ENOSPC|no space left|disk is full/i.test(text) ? 'Your phone is full. Free some space and try again.' : text;
+};
 
 /** Re-runs `fetcher` on focus and when it changes. `fetcher` must be wrapped in useCallback. */
 export function useLoad<T>(fetcher: () => Promise<T>, { onResume = true } = {}) {
@@ -79,10 +83,18 @@ export function useAction() {
   return { busy, run };
 }
 
-export function confirmDestructive(title: string, message: string, label: string, onConfirm: () => void) {
+export function confirmDestructive(title: string, message: string, label: string, onConfirm: () => void, onCancel?: () => void) {
   Alert.alert(title, message, [
-    { text: 'Cancel', style: 'cancel' },
+    { text: 'Cancel', style: 'cancel', onPress: onCancel },
     { text: label, style: 'destructive', onPress: onConfirm },
+  ]);
+}
+
+/** Android stops asking after two refusals, so offer the only way left to allow the camera. */
+export function cameraDenied() {
+  Alert.alert('Camera is off', 'Allow the camera for thwear in Settings to take photos.', [
+    { text: 'Not now', style: 'cancel' },
+    { text: 'Open settings', onPress: () => void Linking.openSettings() },
   ]);
 }
 

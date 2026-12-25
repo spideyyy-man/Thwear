@@ -21,3 +21,6 @@ jobs:
       - run: npm test
       - run: npm run test:screens
       - run: npx expo export --platform android --output-dir /tmp/export
+      # Runs every config plugin, so a broken one shows up here rather than on release day.
+      - run: npx expo prebuild --platform android --no-install
+      - run: grep -q 'barcode-scanner-enabled=false' android/gradle.properties && grep -q 'document-scanner-enabled=false' android/gradle.properties

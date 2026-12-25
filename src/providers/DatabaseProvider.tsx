@@ -4,6 +4,7 @@ import { initDatabase } from '../db';
 import type { SQLiteDB } from '../db/port';
 import { IngestionRepository } from '../features/ingestion/repository';
 import { IngestionService } from '../features/ingestion/service';
+import { cleanUpPhotos } from '../services/photo-cleanup';
 import { ImageService } from '../services/images';
 import { hashFile } from '../services/hash';
 import { GarmentRepository } from '../features/garments/repository';
@@ -53,6 +54,7 @@ export function DatabaseProvider({ children }: { children: React.ReactNode }) {
         } catch (e) {
           console.warn('Could not clean up old restore folders', e);
         }
+        await cleanUpPhotos(db);
         if (!active) return;
         setValue({
           db,

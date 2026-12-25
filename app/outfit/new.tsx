@@ -2,7 +2,7 @@ import React, { useCallback, useState } from 'react';
 import { Alert, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useDb } from '../../src/providers/DatabaseProvider';
-import { AppText, Button, Card, Chip, EmptyState, LoadingView, Rule, Screen, SectionHeader, TextField } from '../../src/components/ui';
+import { AppText, Button, Chip, EmptyState, LoadingView, Rule, Screen, SectionHeader, TextField } from '../../src/components/ui';
 import { GarmentPicker } from '../../src/components/GarmentPicker';
 import { OutfitComposition } from '../../src/components/OutfitComposition';
 import { OutfitItems } from '../../src/components/OutfitItems';
@@ -68,9 +68,7 @@ export default function NewOutfitScreen() {
   return (
     <Screen scroll>
       {chosen.length > 0 ? (
-        <Card padded={false} style={{ padding: spacing.sm }}>
-          <OutfitComposition garments={chosen} />
-        </Card>
+        <OutfitComposition garments={chosen} />
       ) : null}
 
       <View style={{ gap: spacing.sm }}>

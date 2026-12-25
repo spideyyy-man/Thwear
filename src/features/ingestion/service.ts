@@ -37,7 +37,8 @@ export interface ImportSummary {
  */
 export interface ImageStore {
   ensureDirs(): Promise<void>;
-  saveOriginal(uri: string, id: string): Promise<{ path: string; bytes: number | null }>;
+  /** Width and height are given when the stored copy was scaled down from the picked photo. */
+  saveOriginal(uri: string, id: string): Promise<{ path: string; bytes: number | null; width?: number; height?: number }>;
   deleteFile(path: string): Promise<void>;
 }
 
@@ -54,6 +55,8 @@ export interface IngestionDeps {
 /**
  * Bulk photo import. Each photo is processed INDEPENDENTLY and committed on its own:
  *  hash -> duplicate check -> copy the original to local storage -> persist the import record.
+ * The hash is of the PICKED file, not the stored copy (which may be scaled down), so picking the same
+ * photo again is still recognised.
  * Because items are not wrapped in one big transaction, an interrupted batch leaves every
  * already-processed photo safely saved, and re-running skips duplicates via content_hash.
  *
@@ -95,7 +98,10 @@ export class IngestionService {
 
         const id = newId();
         const imageId = newId();
-        const { path, bytes } = await this.images.saveOriginal(item.uri, id);
+        const stored = await this.images.saveOriginal(item.uri, id);
+        const { path, bytes } = stored;
+        const width = stored.width ?? item.width ?? null;
+        const height = stored.height ?? item.height ?? null;
         uncommittedPath = path;
         const createdAt = nowIso();
 
@@ -109,8 +115,8 @@ export class IngestionService {
             source: item.source,
             original_path: path,
             content_hash: hash,
-            width: item.width ?? null,
-            height: item.height ?? null,
+            width,
+            height,
             bytes,
             created_at: createdAt,
           });
@@ -118,7 +124,7 @@ export class IngestionService {
             await this.db.runAsync(
               `INSERT INTO image_metadata (id, owner_type, owner_id, path, kind, width, height, bytes, created_at)
                VALUES (?, 'ingestion', ?, ?, 'original', ?, ?, ?, ?)`,
-              [newId(), id, path, item.width ?? null, item.height ?? null, bytes, createdAt],
+              [newId(), id, path, width, height, bytes, createdAt],
             );
           }
         });

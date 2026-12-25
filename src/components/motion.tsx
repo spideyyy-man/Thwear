@@ -65,7 +65,7 @@ export function PressableScale({
       {...props}
       onPressIn={() => to(1)}
       onPressOut={() => to(0)}
-      style={[style, { opacity: range(base, still ? base : base * dim), transform: [{ scale: range(1, still || calm ? 1 : 0.97) }] }]}
+      style={[style, { opacity: range(base, still ? base : base * dim), transform: [{ scale: range(1, still || calm ? 1 : 0.95) }] }]}
     />
   );
 }
@@ -104,13 +104,99 @@ export function FadeIn({
   const shown = useRef(new Animated.Value(play ? 0 : 1)).current;
   useEffect(() => {
     if (!play) return;
-    const run = Animated.timing(shown, { toValue: 1, duration: 260, delay: index * 35, easing: Easing.out(Easing.cubic), useNativeDriver: true });
+    const run = Animated.spring(shown, { toValue: 1, delay: index * 55, speed: 12, bounciness: 6, useNativeDriver: true });
     run.start();
     return () => run.stop();
   }, [play, shown, index]);
   if (!play) return <View style={style}>{children}</View>;
-  const translateY = shown.interpolate({ inputRange: [0, 1], outputRange: [10, 0] });
-  return <Animated.View style={[style, { opacity: shown, transform: [{ translateY }] }]}>{children}</Animated.View>;
+  const translateY = shown.interpolate({ inputRange: [0, 1], outputRange: [22, 0] });
+  const scale = shown.interpolate({ inputRange: [0, 1], outputRange: [0.97, 1] });
+  return <Animated.View style={[style, { opacity: shown, transform: [{ translateY }, { scale }] }]}>{children}</Animated.View>;
+}
+
+const STEPS = Array.from({ length: 11 }, (_, i) => i / 10);
+
+/** 0→1 twice while motion is allowed, then rests: motion that never ends distracts and costs battery. */
+function useTwice(duration: number) {
+  const calm = useReducedMotion();
+  const value = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    if (calm) return;
+    const run = Animated.loop(Animated.timing(value, { toValue: 1, duration, easing: Easing.linear, useNativeDriver: true }), { iterations: 2 });
+    run.start();
+    return () => {
+      run.stop();
+      value.setValue(0);
+    };
+  }, [calm, value, duration]);
+  return value;
+}
+
+/** A bar that grows to its share (0 to 1) of the track around it. */
+export function Grow({ to, color }: { to: number; color: string }) {
+  const calm = useReducedMotion();
+  const share = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    if (calm) return share.setValue(to);
+    const run = Animated.timing(share, { toValue: to, duration: 450, easing: Easing.out(Easing.cubic), useNativeDriver: true });
+    run.start();
+    return () => run.stop();
+  }, [calm, to, share]);
+  return <Animated.View style={{ height: '100%', backgroundColor: color, transformOrigin: 'left', transform: [{ scaleX: share }] }} />;
+}
+
+/** Decoration behind an empty state's icon: it bobs while two rings spread out from it. */
+export function Orbit({ children, color }: { children: React.ReactNode; color: string }) {
+  const pulse = useTwice(2400);
+  const ring = (from: number, to: number) => ({
+    position: 'absolute' as const,
+    width: 72,
+    height: 72,
+    borderRadius: 36,
+    borderWidth: 1.5,
+    borderColor: color,
+    opacity: pulse.interpolate({ inputRange: [0, 0.2, 1], outputRange: [0, 0.45, 0] }),
+    transform: [{ scale: pulse.interpolate({ inputRange: [0, 1], outputRange: [from, to] }) }],
+  });
+  return (
+    <View style={{ width: 120, height: 104, alignItems: 'center', justifyContent: 'center' }}>
+      <Animated.View style={ring(0.9, 1.6)} />
+      <Animated.View style={ring(0.8, 1.25)} />
+      <Animated.View style={{ transform: [{ translateY: pulse.interpolate({ inputRange: STEPS, outputRange: STEPS.map((s) => 3 - 4 * (1 - Math.cos(2 * Math.PI * s))) }) }] }}>{children}</Animated.View>
+    </View>
+  );
+}
+
+/** Swings its content from the top, like a hanger just hung up, then comes to rest. */
+export function Swing({ children }: { children: React.ReactNode }) {
+  const calm = useReducedMotion();
+  const angle = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    if (calm) return;
+    angle.setValue(1);
+    const run = Animated.spring(angle, { toValue: 0, friction: 2.2, tension: 45, useNativeDriver: true });
+    run.start();
+    return () => run.stop();
+  }, [calm, angle]);
+  const rotate = angle.interpolate({ inputRange: [-1, 1], outputRange: ['-16deg', '16deg'] });
+  return <Animated.View style={{ transformOrigin: 'top', transform: [{ rotate }] }}>{children}</Animated.View>;
+}
+
+/** Springs in when it mounts: the tab marker and the Undo bar. */
+export function Pop({ children, from = 0.4, style }: { children?: React.ReactNode; from?: number; style?: StyleProp<ViewStyle> }) {
+  const calm = useReducedMotion();
+  const shown = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    const run = Animated.spring(shown, { toValue: 1, speed: 16, bounciness: 10, useNativeDriver: true });
+    if (calm) shown.setValue(1);
+    else run.start();
+    return () => run.stop();
+  }, [calm, shown]);
+  return (
+    <Animated.View style={[style, { opacity: shown, transform: [{ scale: shown.interpolate({ inputRange: [0, 1], outputRange: [from, 1] }) }] }]}>
+      {children}
+    </Animated.View>
+  );
 }
 
 const MAX_FLIGHTS = 3;
@@ -132,16 +218,15 @@ export function takeFlights(): number {
 
 const closetBounce = new Animated.Value(1);
 
-export function ClosetTabIcon({ color, size }: { color: string; size: number }) {
+export function ClosetTabIcon({ color, size, focused }: { color: string; size: number; focused: boolean }) {
   return (
     <Animated.View style={{ transform: [{ scale: closetBounce }] }}>
-      <Ionicons name="shirt-outline" size={size} color={color} />
+      <Ionicons name={focused ? 'shirt' : 'shirt-outline'} size={size} color={color} />
     </Animated.View>
   );
 }
 
 const ICON = 28;
-const STEPS = Array.from({ length: 11 }, (_, i) => i / 10);
 /** Points on a quadratic curve from `a` to `b`, pulled towards `c`. */
 const curve = (a: number, c: number, b: number) => STEPS.map((s) => (1 - s) ** 2 * a + 2 * (1 - s) * s * c + s ** 2 * b);
 

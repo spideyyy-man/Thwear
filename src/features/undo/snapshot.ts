@@ -32,6 +32,7 @@ export async function snapshotGarments(db: SQLiteDB, ids: string[]): Promise<() 
   const inOutfits = await rowsFor(db, 'outfit_garments', 'garment_id', ids);
   const worn = await rowsFor(db, 'wear_log_garments', 'garment_id', ids);
   const packed = await rowsFor(db, 'packing_list_items', 'garment_id', ids);
+  const blocked = [...(await rowsFor(db, 'blocked_pairs', 'garment_a', ids)), ...(await rowsFor(db, 'blocked_pairs', 'garment_b', ids))];
   return () =>
     db.withTransactionAsync(async () => {
       await putBack(db, 'garments', garments);
@@ -39,6 +40,7 @@ export async function snapshotGarments(db: SQLiteDB, ids: string[]): Promise<() 
       await putBack(db, 'outfit_garments', inOutfits, [['outfit_id', 'outfits'], ['garment_id', 'garments']]);
       await putBack(db, 'wear_log_garments', worn, [['wear_id', 'wear_log'], ['garment_id', 'garments']]);
       await putBack(db, 'packing_list_items', packed, [['list_id', 'packing_lists'], ['garment_id', 'garments']]);
+      await putBack(db, 'blocked_pairs', blocked, [['garment_a', 'garments'], ['garment_b', 'garments']]);
     });
 }
 

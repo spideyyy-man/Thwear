@@ -9,7 +9,7 @@ export function applyAppearance(choice: string | null): void {
 }
 
 /**
- * Editorial tokens: warm paper and ink, serif headlines, square edges.
+ * Cool neutrals with one violet accent, serif headlines, soft corners.
  *
  * Depth is declared once, as a hairline border plus a flat surface — this is a printed-lookbook
  * system, not a shadowed dashboard. `rule` is the fainter line used to divide content inside a
@@ -47,44 +47,44 @@ export interface Theme {
 
 const darkTheme: Theme = {
   dark: true,
-  bg: '#12100E',
-  bgElevated: '#1B1815',
-  card: '#1D1916',
-  border: '#3A332B',
-  controlBorder: '#756D62',
-  rule: '#2A241F',
-  text: '#F5F0E8',
-  muted: '#B0A79A',
-  faint: '#948C80',
-  accent: '#E7CDAC',
-  accentPressed: '#D3B892',
-  accentSoft: '#2A211B',
-  onAccent: '#17120C',
-  scrim: 'rgba(18, 16, 14, 0.72)',
-  success: '#86CFA2',
-  warn: '#E9B45F',
-  danger: '#F4837B',
+  bg: '#0F0E17',
+  bgElevated: '#1A1928',
+  card: '#222034',
+  border: '#3A3753',
+  controlBorder: '#8682A3',
+  rule: '#2E2C42',
+  text: '#F3F2FA',
+  muted: '#ABA8C2',
+  faint: '#8F8CA8',
+  accent: '#A996FF',
+  accentPressed: '#937DF5',
+  accentSoft: '#352B63',
+  onAccent: '#140F2E',
+  scrim: 'rgba(12, 11, 20, 0.72)',
+  success: '#5FD3A5',
+  warn: '#F0BC62',
+  danger: '#FF8095',
 };
 
 const lightTheme: Theme = {
   dark: false,
-  bg: '#F7F4EF',
-  bgElevated: '#FFFDF9',
-  card: '#FFFDF9',
-  border: '#E1D9CD',
-  controlBorder: '#8C8479',
-  rule: '#EBE4DA',
-  text: '#1A1714',
-  muted: '#605850',
-  faint: '#716A61',
-  accent: '#7A3B2E',
-  accentPressed: '#5F2D23',
-  accentSoft: '#F1E3DE',
-  onAccent: '#FFFDF9',
-  scrim: 'rgba(18, 16, 14, 0.72)',
-  success: '#2E6B47',
-  warn: '#855711',
-  danger: '#A8322C',
+  bg: '#F6F5FB',
+  bgElevated: '#FFFFFF',
+  card: '#FFFFFF',
+  border: '#D9D6E8',
+  controlBorder: '#85829C',
+  rule: '#E3E0EE',
+  text: '#16142B',
+  muted: '#56536E',
+  faint: '#6B6884',
+  accent: '#5B3DF5',
+  accentPressed: '#4A2FD4',
+  accentSoft: '#ECE8FF',
+  onAccent: '#FFFFFF',
+  scrim: 'rgba(12, 11, 20, 0.72)',
+  success: '#0F7A54',
+  warn: '#8A5300',
+  danger: '#C4283F',
 };
 
 export function useTheme(): Theme {
@@ -102,16 +102,16 @@ export const spacing = {
   xxl: 32,
 } as const;
 
-/** Square-by-default edges: the editorial signature. Pills only for small controls. */
+/** Soft corners throughout; pills for chips. */
 export const radius = {
-  sm: 2,
-  md: 4,
-  lg: 8,
+  sm: 6,
+  md: 14,
+  lg: 20,
   pill: 999,
 } as const;
 
 /** Loaded in app/_layout.tsx. Android falls back to its own serif for the moment before it arrives. */
-export const serif = 'Fraunces_400Regular';
+export const serif = 'Fraunces_600SemiBold';
 
 /**
  * One scale, with real line heights. Serif carries display, title and heading; the sans stack
@@ -119,13 +119,13 @@ export const serif = 'Fraunces_400Regular';
  */
 export const type = {
   display: { fontFamily: serif, fontSize: 34, lineHeight: 40, fontWeight: '400' as const, letterSpacing: -0.6 },
-  title: { fontFamily: serif, fontSize: 26, lineHeight: 31, fontWeight: '400' as const, letterSpacing: -0.4 },
-  heading: { fontFamily: serif, fontSize: 19, lineHeight: 25, fontWeight: '400' as const, letterSpacing: -0.1 },
+  title: { fontFamily: serif, fontSize: 28, lineHeight: 34, fontWeight: '400' as const, letterSpacing: -0.4 },
+  heading: { fontFamily: serif, fontSize: 20, lineHeight: 26, fontWeight: '400' as const, letterSpacing: -0.1 },
   /** Lead paragraph under a page title. */
   lede: { fontSize: 16, lineHeight: 24, fontWeight: '400' as const },
   body: { fontSize: 16, lineHeight: 24, fontWeight: '400' as const },
   label: { fontSize: 14, lineHeight: 20, fontWeight: '600' as const },
-  caption: { fontSize: 12, lineHeight: 17, fontWeight: '500' as const },
+  caption: { fontSize: 13, lineHeight: 18, fontWeight: '400' as const },
   eyebrow: { fontSize: 11, lineHeight: 15, fontWeight: '700' as const, letterSpacing: 1.3, textTransform: 'uppercase' as const },
 } satisfies Record<string, TextStyle>;
 

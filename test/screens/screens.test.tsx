@@ -74,10 +74,11 @@ jest.mock('../../src/components/Mannequin3D', () => ({
     return null;
   },
 }));
+jest.mock('../../src/components/OutfitPicture', () => ({ __esModule: true, default: () => null }));
 jest.mock('expo-router', () => {
   const { useEffect } = jest.requireActual('react');
   return {
-    useRouter: () => ({ push: mockPush, replace: jest.fn(), back: jest.fn() }),
+    useRouter: () => ({ push: mockPush, replace: jest.fn(), back: jest.fn(), setParams: jest.fn() }),
     useLocalSearchParams: () => mockParams,
     useFocusEffect: (effect: () => void | (() => void)) => useEffect(effect, [effect]),
     useNavigation: () => ({ dispatch: jest.fn() }),
@@ -347,13 +348,32 @@ test('plan: choosing an outfit plans the day without marking it worn', async () 
   expect(await mockDb.planner.history()).toEqual([]);
 });
 
+test('plan: a day opened from the wear history stays open instead of jumping to today', async () => {
+  await addGarments();
+  await mockDb.outfits.create({ id: 'o1', name: 'Office', created_at: NOW, updated_at: NOW }, ['g1', 'g2']);
+  await mockDb.planner.markWorn('2026-01-02', 'o1', 'Old day note', NOW);
+  mockParams = { date: '2026-01-02' };
+  await show(<PlanScreen />);
+  expect(await screen.findByDisplayValue('Old day note')).toBeTruthy();
+});
+
+test('home: today\'s planned outfit can be marked worn in one tap', async () => {
+  await addGarments();
+  await mockDb.outfits.create({ id: 'o1', name: 'Office', created_at: NOW, updated_at: NOW }, ['g1', 'g2']);
+  const today = toDateKey(new Date());
+  await mockDb.planner.setPlan(today, 'o1', NOW);
+  await show(<HomeScreen />);
+  await fireEvent.press(await screen.findByText('Wear today'));
+  await waitFor(async () => expect((await mockDb.planner.wornBetween(today, today)).length).toBe(1));
+});
+
 test('plan: individual clothes can be logged without a saved outfit', async () => {
   await addGarments();
   await show(<PlanScreen />);
   // With no outfits saved, the empty state still offers the outfit-less path.
   await fireEvent.press(await screen.findByText('Or log what you wore without an outfit'));
-  await fireEvent.press(await screen.findByLabelText('Oxford shirt'));
-  await fireEvent.press(await screen.findByLabelText('Black jeans'));
+  await fireEvent.press(await screen.findByLabelText(/^Oxford shirt/));
+  await fireEvent.press(await screen.findByLabelText(/^Black jeans/));
   await fireEvent.press(await screen.findByText('Log 2 garments'));
   await waitFor(async () => {
     const [w] = await mockDb.planner.history();
@@ -369,7 +389,7 @@ test('import queue: refuses a half-filled garment, then saves each photo and fin
   await show(<ImportQueueScreen />);
 
   // Oldest photo first, and only category + colour are required.
-  expect(await screen.findByText('Photo 1 of 2')).toBeTruthy();
+  expect(await screen.findByText('0 added, 2 to go')).toBeTruthy();
   await fireEvent.press(screen.getByText('Save and next'));
   await waitFor(() => expect(alert.mock.calls[0]?.[0]).toBe('Almost there'));
   expect((await mockDb.garments.query({})).length).toBe(0);
@@ -384,7 +404,7 @@ test('import queue: refuses a half-filled garment, then saves each photo and fin
     const [g] = await mockDb.garments.query({});
     expect(g).toMatchObject({ class_id: 101, color: 'Navy', ingestion_id: 'i1', image_path: 'file:///one.jpg', bytes: null });
   });
-  expect(await screen.findByText('Photo 1 of 1')).toBeTruthy();
+  expect(await screen.findByText('1 added, 1 to go')).toBeTruthy();
   expect((await mockDb.ingestion.listWithoutGarment()).map((r) => r.id)).toEqual(['i2']);
 
   // Clearing the last photo ends the queue; the form starts blank for each photo.
@@ -421,7 +441,7 @@ test('packing list: clothes are added and ticked, and deleting it can be undone'
 
   // Add a garment from the closet through the picker.
   await fireEvent.press(screen.getByText('Add clothes'));
-  await fireEvent.press(await screen.findByLabelText('Oxford shirt'));
+  await fireEvent.press(await screen.findByLabelText(/^Oxford shirt/));
   await fireEvent.press(await screen.findByText('Add one to the list'));
   await waitFor(async () => expect((await mockDb.packing.get('trip'))?.items.length).toBe(1));
 
@@ -520,7 +540,7 @@ test('insights: shows use and can share a summary without prices', async () => {
   await addGarments();
   const spy = jest.spyOn(Share, 'share').mockResolvedValue({ action: 'sharedAction' } as never);
   await show(<InsightsScreen />);
-  expect(await screen.findByText('Worn in 90 days')).toBeTruthy();
+  expect(await screen.findByText('of your closet worn in 90 days')).toBeTruthy();
   await fireEvent.press(screen.getByText('Share summary'));
   expect(spy).toHaveBeenCalledWith({ message: expect.stringContaining('2 garments') });
   spy.mockRestore();

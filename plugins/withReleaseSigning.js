@@ -26,9 +26,23 @@ function addReleaseSigning(gradle) {
   return (gradle.slice(0, afterTypes) + types).replace(configs, (m) => m + RELEASE);
 }
 
+// A bundle is only ever made for Google Play, so it must never carry the public debug key.
+const BUNDLE_GUARD = `
+// withReleaseSigning: bundle guard
+gradle.taskGraph.whenReady { graph ->
+    if (!project.findProperty('THWEAR_STORE_FILE') && graph.allTasks.any { it.project == project && it.name == 'bundleRelease' }) {
+        throw new GradleException('bundleRelease needs your own signing key: set THWEAR_STORE_FILE, see docs/BUILDING_ANDROID.md')
+    }
+}
+`;
+
+const refuseDebugBundle = (gradle) => (gradle.includes('withReleaseSigning: bundle guard') ? gradle : gradle + BUNDLE_GUARD);
+
 module.exports = (config) =>
   withAppBuildGradle(config, (c) => {
     if (!c.modResults.contents.includes('THWEAR_STORE_FILE')) c.modResults.contents = addReleaseSigning(c.modResults.contents);
+    c.modResults.contents = refuseDebugBundle(c.modResults.contents);
     return c;
   });
+module.exports.refuseDebugBundle = refuseDebugBundle;
 module.exports.addReleaseSigning = addReleaseSigning;

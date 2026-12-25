@@ -5,6 +5,7 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { serialQueue } from '../../src/db/serialize';
 import { useDb } from '../../src/providers/DatabaseProvider';
 import {
+  ActionRow,
   AppText,
   Button,
   Card,
@@ -17,15 +18,61 @@ import {
 } from '../../src/components/ui';
 import { GarmentPicker } from '../../src/components/GarmentPicker';
 import { GarmentThumb } from '../../src/components/GarmentThumb';
+import { OutfitComposition } from '../../src/components/OutfitComposition';
+import { Grow, Pop } from '../../src/components/motion';
 import { PackingForm, packingFormFrom, type PackingFormState } from '../../src/components/PackingForm';
 import { useUndo } from '../../src/components/Undo';
 import { LoadError, cancelEdit, confirmDestructive, errorText, useAction, useLoad, useUnsavedGuard } from '../../src/components/screen-helpers';
 import { numeric, radius, spacing, useTheme } from '../../src/theme';
 import { packedLabel, packingDates, tripDays, packingShareText } from '../../src/features/packing/display';
+import type { PackingItem } from '../../src/features/packing/repository';
 import { validatePackingList } from '../../src/features/packing/validation';
 import { snapshotPackingList } from '../../src/features/undo/snapshot';
+import { garmentLabel } from '../../src/features/garments/display';
+import { allLooks } from '../../src/features/suggest/engine';
+import { loadBlockedPairs } from '../../src/features/suggest/repository';
+import { OUTFIT_NAME_MAX } from '../../src/features/outfits/validation';
 import { classById, prettyName } from '../../src/taxonomy/taxonomy';
 import { newId, nowIso } from '../../src/services/ids';
+
+/** Looks shown before asking for more, and added by each "Show more". */
+const LOOKS_STEP = 4;
+
+/** What the clothes on the list can make together. Laundry is ignored: the trip is later. */
+function PackedLooks({ items, blocked, busy, onSave }: { items: PackingItem[]; blocked: ReadonlySet<string>; busy: boolean; onSave: (ids: string[]) => void }) {
+  const t = useTheme();
+  const [showing, setShowing] = useState(LOOKS_STEP);
+  const { count, looks, unused, advice } = useMemo(
+    () => allLooks(items.map((i) => ({ ...i, id: i.garment_id, name: i.name ?? '' })), blocked),
+    [items, blocked],
+  );
+  return (
+    <View style={{ gap: spacing.md, paddingTop: spacing.md }}>
+      <SectionHeader title="What can I wear?" />
+      <AppText variant="body" color={t.muted}>
+        {advice ?? `These clothes make ${count === 1 ? 'one look' : `${count} looks`}.`}
+      </AppText>
+      {count > 0 && unused.length > 0 ? (
+        <AppText variant="caption" color={t.muted}>In none of them: {unused.map(garmentLabel).join(', ')}.</AppText>
+      ) : null}
+      {looks.slice(0, showing).map(({ key, pieces }) => {
+        const names = pieces.map(garmentLabel).join(' · ');
+        return (
+          <Card key={key} style={{ gap: spacing.sm }}>
+            <OutfitComposition garments={pieces} />
+            <AppText variant="label">{names}</AppText>
+            {pieces.length > 1 ? (
+              <Button title="Save look" accessibilityLabel={`Save look: ${names}`} variant="secondary" disabled={busy} onPress={() => onSave(pieces.map((p) => p.id))} />
+            ) : null}
+          </Card>
+        );
+      })}
+      {looks.length > showing ? (
+        <Button title="Show more looks" variant="ghost" onPress={() => setShowing((n) => n + LOOKS_STEP)} />
+      ) : null}
+    </View>
+  );
+}
 
 /** One line of a packing list: tick it, look at it, or take it off the list. */
 function PackingRow({
@@ -68,7 +115,7 @@ function PackingRow({
             justifyContent: 'center',
           }}
         >
-          {packed ? <Ionicons name="checkmark" size={16} color={t.onAccent} /> : null}
+          {packed ? <Pop from={0.6}><Ionicons name="checkmark" size={16} color={t.onAccent} /></Pop> : null}
         </View>
       </Pressable>
 
@@ -78,7 +125,7 @@ function PackingRow({
         accessibilityLabel={`Open ${name}`}
         style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.md, flex: 1 }}
       >
-        <GarmentThumb uri={uri} style={{ width: 40 }} iconSize={16} />
+        <GarmentThumb uri={uri} fit="contain" style={{ width: 40 }} iconSize={16} />
         <View style={{ flex: 1, gap: spacing.xxs }}>
           <AppText variant="body" numberOfLines={1} color={packed ? t.muted : t.text} style={packed ? { textDecorationLine: 'line-through' } : undefined}>
             {name}
@@ -100,7 +147,7 @@ export default function PackingListScreen() {
   const t = useTheme();
   const router = useRouter();
   const { id } = useLocalSearchParams<{ id: string }>();
-  const { db, packing, garments } = useDb();
+  const { db, packing, garments, outfits } = useDb();
   const undo = useUndo();
   const [form, setForm] = useState<PackingFormState | null>(null);
   const [errors, setErrors] = useState<string[]>([]);
@@ -110,9 +157,9 @@ export default function PackingListScreen() {
   const [ticks] = useState(serialQueue);
 
   const fetcher = useCallback(async () => {
-    const [entry, all] = await Promise.all([packing.get(id), garments.list(-1)]);
-    return { entry, all };
-  }, [id, packing, garments]);
+    const [entry, all, blocked] = await Promise.all([packing.get(id), garments.list(-1), loadBlockedPairs(db)]);
+    return { entry, all, blocked };
+  }, [id, db, packing, garments]);
   const { data, error, reload } = useLoad(fetcher);
 
   const entry = data?.entry ?? null;
@@ -182,6 +229,14 @@ export default function PackingListScreen() {
       reload();
     }, 'Could not add the clothes');
   };
+
+  const saveLook = (ids: string[]) =>
+    void run(async () => {
+      const outfitId = newId();
+      const ts = nowIso();
+      await outfits.create({ id: outfitId, name: `${Array.from(list.name).slice(0, OUTFIT_NAME_MAX - 5).join('')} look`, created_at: ts, updated_at: ts }, ids);
+      router.push(`/outfit/${outfitId}`);
+    }, 'Could not save the look');
 
   // Queued rather than ignored while busy, so ticking several items quickly loses none.
   const setPacked = (garmentId: string, packed: boolean) =>
@@ -270,8 +325,8 @@ export default function PackingListScreen() {
                   />
                 ) : null}
               </View>
-              <View accessibilityRole="progressbar" accessibilityValue={{ min: 0, max: 100, now: pct }} style={{ height: 4, borderRadius: radius.sm, backgroundColor: t.rule, overflow: 'hidden' }}>
-                <View style={{ width: `${pct}%`, height: '100%', backgroundColor: t.accent }} />
+              <View accessibilityRole="progressbar" accessibilityValue={{ min: 0, max: 100, now: pct }} style={{ height: 6, borderRadius: radius.pill, backgroundColor: t.border, overflow: 'hidden' }}>
+                <Grow to={pct / 100} color={t.accent} />
               </View>
             </View>
 
@@ -308,15 +363,17 @@ export default function PackingListScreen() {
                   })}
                 </Card>
                 <Button title="Add clothes" variant="secondary" onPress={openPicker} />
+                <PackedLooks items={items} blocked={data!.blocked} busy={busy} onSave={saveLook} />
               </>
             )}
 
             <View style={{ gap: spacing.sm, paddingTop: spacing.md }}>
               <SectionHeader title="List" />
-              <Rule />
-              <Button title="Share list" variant="secondary" onPress={shareList} disabled={busy} />
-              <Button title="Duplicate list" variant="secondary" onPress={duplicate} disabled={busy} />
-              <Button title="Delete this list" variant="danger" onPress={removeList} />
+              <Card padded={false}>
+                <ActionRow icon="share-outline" title="Share list" onPress={shareList} disabled={busy} />
+                <ActionRow icon="copy-outline" title="Duplicate list" subtitle="The same clothes, nothing ticked" onPress={duplicate} disabled={busy} />
+                <ActionRow icon="trash-outline" title="Delete this list" tone="danger" onPress={removeList} disabled={busy} last />
+              </Card>
             </View>
           </>
         )}
@@ -326,7 +383,8 @@ export default function PackingListScreen() {
           garments={candidates}
           selected={picked}
           onToggle={(gid) => setPicked((prev) => (prev.includes(gid) ? prev.filter((x) => x !== gid) : [...prev, gid]))}
-          onClose={() => setPicking(false)}
+          // Closing never drops what was picked without asking: only the button below adds it.
+          onClose={() => cancelEdit(picked.length > 0, () => setPicking(false))}
           title="Add to the list"
           countLabel={(n) => `${n} to add`}
           footer={

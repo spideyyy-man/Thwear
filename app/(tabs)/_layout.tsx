@@ -3,28 +3,26 @@ import { Ionicons } from '@expo/vector-icons';
 import { Text, View, type ColorValue } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme, type as typ } from '../../src/theme';
-import { ClosetFlight, ClosetTabIcon, useReducedMotion } from '../../src/components/motion';
+import { ClosetFlight, ClosetTabIcon, Pop, useReducedMotion } from '../../src/components/motion';
 
-type IconName = keyof typeof Ionicons.glyphMap;
+type IconName = 'home' | 'albums' | 'calendar' | 'person';
+type IconProps = { color: ColorValue; size: number; focused: boolean };
 
 // RN 0.88 strict types widen the tab icon `color` to ColorValue (string | null | OpaqueColorValue).
 function tabIcon(name: IconName) {
-  return ({ color, size }: { color: ColorValue; size: number }) => (
-    <Ionicons name={name} size={size} color={color as string} />
+  return ({ color, size, focused }: IconProps) => (
+    <Ionicons name={focused ? name : `${name}-outline`} size={size} color={color as string} />
   );
 }
 
-const closetIcon = ({ color, size }: { color: ColorValue; size: number }) => <ClosetTabIcon color={color as string} size={size} />;
-
-const ICON_SIZE = 21;
+const closetIcon = ({ color, size, focused }: IconProps) => <ClosetTabIcon color={color as string} size={size} focused={focused} />;
 
 export default function TabsLayout() {
   const t = useTheme();
   const { bottom } = useSafeAreaInsets();
   const calm = useReducedMotion();
 
-  // A printed masthead rather than an app bar: small, tracked labels and a thin accent rule that
-  // only exists under the tab you are on.
+  // A thin accent rule marks the tab you are on, so it does not rest on colour alone.
   const label = ({ color, focused, children }: { color: string; focused: boolean; children: string }) => (
     <View style={{ alignItems: 'center', gap: 3 }}>
       <Text
@@ -33,12 +31,12 @@ export default function TabsLayout() {
         maxFontSizeMultiplier={1.3}
         style={[
           typ.caption,
-          { color, fontSize: 11, lineHeight: 14, letterSpacing: 0.7, fontWeight: focused ? '700' : '600' },
+          { color, fontSize: 12, lineHeight: 16, letterSpacing: 0.1, fontWeight: focused ? '700' : '600' },
         ]}
       >
-        {children.toUpperCase()}
+        {children}
       </Text>
-      <View style={{ height: 2, width: 18, borderRadius: 1, backgroundColor: focused ? t.accent : 'transparent' }} />
+      {focused ? <Pop style={{ height: 3, width: 20, borderRadius: 2, backgroundColor: t.accent }} /> : <View style={{ height: 3 }} />}
     </View>
   );
 
@@ -46,7 +44,7 @@ export default function TabsLayout() {
     <View style={{ flex: 1 }}>
       <Tabs
         screenOptions={{
-          animation: calm ? 'none' : 'fade',
+          animation: calm ? 'none' : 'shift',
           // Each tab screen renders its own in-body <ScreenHeader>, so the native navigator header
           // would only repeat the title and add a redundant bar. Hide it for a consistent, editorial
           // header treatment and to reclaim vertical space.
@@ -62,18 +60,18 @@ export default function TabsLayout() {
             paddingTop: 8,
             paddingBottom: 4 + bottom,
           },
-          tabBarIconStyle: { height: ICON_SIZE + 2 },
+          tabBarIconStyle: { height: 26 },
           tabBarLabel: label as never,
           // The custom label owns its own type scale, so the preset style only needs to clear space.
           tabBarLabelPosition: 'below-icon',
           tabBarItemStyle: { paddingVertical: 0 },
         }}
       >
-        <Tabs.Screen name="index" options={{ title: 'Home', tabBarIcon: tabIcon('home-outline') }} />
+        <Tabs.Screen name="index" options={{ title: 'Home', tabBarIcon: tabIcon('home') }} />
         <Tabs.Screen name="closet" options={{ title: 'Closet', tabBarIcon: closetIcon }} />
-        <Tabs.Screen name="create" options={{ title: 'Outfits', tabBarIcon: tabIcon('albums-outline') }} />
-        <Tabs.Screen name="plan" options={{ title: 'Plan', tabBarIcon: tabIcon('calendar-outline') }} />
-        <Tabs.Screen name="profile" options={{ title: 'Profile', tabBarIcon: tabIcon('person-outline') }} />
+        <Tabs.Screen name="create" options={{ title: 'Outfits', tabBarIcon: tabIcon('albums') }} />
+        <Tabs.Screen name="plan" options={{ title: 'Plan', tabBarIcon: tabIcon('calendar') }} />
+        <Tabs.Screen name="profile" options={{ title: 'Profile', tabBarIcon: tabIcon('person') }} />
       </Tabs>
       {/* Closet is the second of five tabs; its icon sits about 44 above the bottom inset. */}
       <ClosetFlight xRatio={1.5 / 5} fromBottom={bottom + 44} />

@@ -40,8 +40,8 @@ export function CropModal({
   return (
     <Modal visible={visible} animationType={reducedMotion ? 'none' : 'fade'} onRequestClose={close}>
       <SafeAreaView style={{ flex: 1, backgroundColor: t.bg, padding: spacing.lg, gap: spacing.md }}>
-        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-          <AppText variant="title" header>Crop photo</AppText>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.md }}>
+          <AppText variant="title" header style={{ flex: 1 }}>Crop photo</AppText>
           <Button title="Cancel" variant="ghost" onPress={close} />
         </View>
         <View

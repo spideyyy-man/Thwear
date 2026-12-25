@@ -142,7 +142,7 @@ cd android
 # android/app/build/outputs/bundle/release/app-release.aab
 ```
 
-The same signing properties apply.
+The same signing properties are required; without them `bundleRelease` stops.
 
 ## Notes
 

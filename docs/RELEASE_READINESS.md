@@ -2,16 +2,30 @@
 
 **Verdict: not ready to release. Ready for device testing.**
 
-Everything that can be built and checked without an Android phone is done. Camera, photo files,
-pickers, system dialogs, theme switching and TalkBack have never run on a device.
+Nothing has been run on a phone. Camera, photo files, pickers, system dialogs, theme switching,
+3D try-on, picture sharing and TalkBack are checked only by code, tests or a browser preview.
 
 ## Blockers before release (2026-12-24)
 
 1. **The published 1.0.0 APK is signed with the public Android debug key.** Signing support is in place
    (`BUILDING_ANDROID.md`); the key's passwords must be added locally and a new APK built and released.
+   The 1.2.0 and 1.3.0 APKs in `releases/` are debug-signed too.
 2. Run the device checklist in `TESTING_AND_ACCEPTANCE.md`, backup and restore first. Nothing here has
-   been verified on a phone, including gallery import now that no storage permission is requested.
+   been verified on a phone, including gallery import. Gallery import asks for no storage permission. On Android 9 and
+   older, the system camera asks for one.
 3. For Google Play: build an AAB, publish `PRIVACY.md` at a public URL with a contact address.
+
+## Changed in 1.4.0 (schema v15)
+
+- Outfit suggestions with garment pairs you never want together.
+- **Share picture** sends an outfit as one image.
+- A sample wardrobe that can be added and removed.
+- A privacy and licences screen. "Delete all data" also empties the camera, picker, editor and image-loader
+  copies in the app cache.
+- Violet accent, Fraunces headlines, new icon and splash colours.
+- The build settings leave out expo-camera's barcode and document scanners.
+
+Backups made by 1.4.0 (schema 15) cannot be restored by 1.3.0 or older.
 
 ## Changed in 1.1.0
 
@@ -20,8 +34,6 @@ pickers, system dialogs, theme switching and TalkBack have never run on a device
 - New garment: save buttons pinned to the bottom; the last currency is remembered.
 - Dates are typed on a number pad with dashes inserted.
 - Readable category names, higher-contrast tab labels, Home actions moved up.
-
-Automated: typecheck clean, 270 data checks, 42 feature checks, 21 screen tests.
 
 ## Also in 1.1.0: 25 functional additions (schema v14)
 Sizes (with a closet filter), patterns, care notes and where bought; retiring sold, donated or discarded
@@ -35,15 +47,19 @@ Backups made by this version cannot be restored by 1.0.0. None of these screens 
 ## Known limitations
 - Backups are encrypted only if a password is set; no ZIP64 (4 GB, 65,535 files).
 - Password key derivation and encryption run in JavaScript; speed on a phone is unmeasured.
-- Undo covers deleting garments, outfits and packing lists, for 8 seconds.
+- Undo covers deletes and some single changes, such as photo swaps, repairs and blocked pairs, for at least
+  8 seconds.
 - CSV export is checked at the logic and screen level; the Android folder picker and the written file
   opening in a spreadsheet have not been tried on a device.
-- Sharing is text only by design; attaching the outfit photo needs a native module and a build.
+- An outfit can be shared as text or as one picture. Picture sharing is untested on a phone.
+- Some packages ship no licence text (Glide, Fresco, Yoga, libavif, Brotli and a few npm packages). The
+  licences screen names their declared licence and links to the source; the C++ libraries inside React
+  Native are not listed separately.
 - There is no true home-screen widget. The trip reminder is an on-screen Home row, not a push
-  notification or a widget; both need a native module, a permission and an installable build.
+  notification or a widget; neither is implemented.
 - One database connection: a write made while a transaction is open joins it. Screens block actions
   while busy, but nothing enforces this across screens.
 - Bulk brand and material are free text, so spellings can split filters.
-- `npm audit` reports 22 moderate advisories, all dev/build tooling (`jest`, `babel`,
+- When last recorded, `npm audit` reported 22 moderate advisories, all dev/build tooling (`jest`, `babel`,
   `@expo/fingerprint` → `minimatch`). `npm audit fix --force` would downgrade Expo to 52, so it is not
   applied. The two high advisories were removed with the unused `query-string` dependency.

@@ -24,7 +24,7 @@ If `expo` isn't found, `npm i` first, then `npx expo install`.
 npm test
 npm run test:screens
 # Full-app typecheck (strict)
-npm run typecheck                                                     # -> clean
+npm run typecheck
 ```
 
 ## Architecture
@@ -32,7 +32,7 @@ Layered and feature-based. Where things live and how to change them is in [CONTR
 
 ```
 app/            Expo Router screens: tabs (Home, Closet, Outfits, Plan, Profile), add/import flows,
-                detail screens and tools (3D try-on, shuffle, laundry, packing, wishlist, declutter…)
+                detail screens and tools (3D try-on, suggest, laundry, packing, wishlist, declutter…)
 src/features/   SQL repositories and pure logic, one folder per feature
 src/components/ shared UI
 src/db/         database port, device adapter, migrations
@@ -43,16 +43,16 @@ test/           data and feature checks (real SQLite), screen tests
 ```
 
 ## Database
-SQLite, forward-only migrations tracked by `PRAGMA user_version` (see `src/db/migrations.ts`). Only paths and metadata are stored, never image bytes; photos live in `documentDirectory/wardrobe/originals`.
+SQLite, forward-only migrations tracked by `PRAGMA user_version` (see `src/db/migrations.ts`). Only paths and metadata are stored, never image bytes; photos live in `documentDirectory/wardrobe/originals`, or `wardrobe/restored-*` after a restore.
 
 ## 3D try-on
 Seven built-in bodies wear the chosen garments. Each garment class maps to a simple 3D shape with the garment's photo projected onto its front; a plain background is cut away on the device. It is a preview of colour and combination, **not** a reconstruction of the garment or a fit prediction. It runs in an Expo DOM component (three.js in a web view), so photos never leave the phone.
 
 ## Ingestion workflow (verified logic)
-Integrated camera (`app/ingest/camera.tsx`, live preview → capture → retake/use → multi-shot session) **or** gallery (multi-select) → review grid (remove individually) → confirm → per-photo: hash → dedupe (UNIQUE) → copy original locally → persist record + image metadata. Each photo commits independently, so an interrupted batch keeps everything already imported and re-running skips duplicates. Captured shots are handed to the review grid via `cameraBuffer` (drained on focus). Progress is shown; the UI is never blocked. Imported photos list how many garments came from each; open one to add a garment (the stored original is referenced, not re-copied), and repeat for every garment in the photo. Deleting a garment removes its image file only when the garment owns it — a garment created from an import leaves the shared ingestion original in place.
+Integrated camera (`app/ingest/camera.tsx`, live preview → capture → retake/use → multi-shot session) **or** gallery (multi-select) → review grid (remove individually) → confirm → per-photo: hash → dedupe (UNIQUE) → store a local copy, scaled to 2,000 px on the longest side if larger → persist record + image metadata. Each photo commits independently, so an interrupted batch keeps everything already imported and re-running skips duplicates. Captured shots are handed to the review grid via `cameraBuffer` (drained on focus). Progress is shown; the UI is never blocked. Imported photos list how many garments came from each; open one to add a garment (the stored original is referenced, not re-copied), and repeat for every garment in the photo. Deleting a garment removes its image file only when the garment owns it — a garment created from an import leaves the shared ingestion original in place.
 
 ## Known limitations (V1)
-- **Android-first — the web target is not supported.** thwear uses the native SQLite module (`expo-sqlite`), which does not exist in a plain web runtime. Running `expo start` and pressing `w` will load the app but then show a friendly "SQLite is unavailable in this runtime" screen. Run on an Android device or emulator (press `a` / scan the QR in Expo Go).
+- **Web is not supported.** A browser preview needs a temporary Metro config that must not be committed. Run on an Android device or emulator (press `a` / scan the QR in Expo Go).
 - Backups can be password protected; format in `docs/BACKUP_FORMAT.md`.
 - Not yet verified on an Android device; see `docs/TESTING_AND_ACCEPTANCE.md`.
 

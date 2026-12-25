@@ -4,8 +4,9 @@ import { useRouter } from 'expo-router';
 import { useDb } from '../src/providers/DatabaseProvider';
 import { AppText, Button, Card, EmptyState, LoadingView, Rule, Screen, SectionHeader, StatTile } from '../src/components/ui';
 import { GarmentThumb } from '../src/components/GarmentThumb';
+import { Grow } from '../src/components/motion';
 import { LoadError, useLoad } from '../src/components/screen-helpers';
-import { numeric, spacing, useTheme } from '../src/theme';
+import { numeric, radius, spacing, useTheme } from '../src/theme';
 import { loadInsights } from '../src/features/insights/repository';
 import { garmentLabel } from '../src/features/garments/display';
 import { formatMoney } from '../src/features/garments/money';
@@ -70,8 +71,8 @@ export default function InsightsScreen() {
               <AppText variant="body" style={{ flex: 1 }} numberOfLines={1}>{r.label}</AppText>
               <AppText variant="label" color={t.muted} style={numeric}>{r.n}</AppText>
             </View>
-            <View style={{ height: 5, borderRadius: 1, backgroundColor: t.bgElevated, overflow: 'hidden' }}>
-              <View style={{ height: 5, backgroundColor: t.accent, width: `${(r.n / max) * 100}%` }} />
+            <View style={{ height: 6, borderRadius: radius.pill, backgroundColor: t.border, overflow: 'hidden' }}>
+              <Grow to={r.n / max} color={t.accent} />
             </View>
           </View>
         ))}
@@ -85,25 +86,30 @@ export default function InsightsScreen() {
       message: `My wardrobe: ${stats.garments} garments, ${stats.outfits} outfits, ${stats.wornRecently} pieces worn in the last 90 days, ${stats.neverWorn} never worn.`,
     }).catch(() => {});
 
+  const wornShare = stats.wornRecently / stats.garments;
   const noWear = 'Mark an outfit as worn on the Plan tab to see this.';
   return (
     <Screen scroll>
       <View style={{ gap: spacing.sm }}>
         <AppText variant="lede" color={t.muted}>What you own, and what you actually wear.</AppText>
       </View>
-      <View style={{ flexDirection: 'row', gap: spacing.md }}>
+      <Card style={{ gap: spacing.sm }}>
+        <View accessible>
+          <AppText variant="display" style={numeric}>{Math.round(wornShare * 100)}%</AppText>
+          <AppText variant="body" color={t.muted}>of your closet worn in 90 days</AppText>
+        </View>
+        <View style={{ height: 6, borderRadius: radius.pill, backgroundColor: t.border, overflow: 'hidden' }}>
+          <Grow to={wornShare} color={t.accent} />
+        </View>
+      </Card>
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.md }}>
         <StatTile value={stats.garments} label="Garments" />
-        <StatTile value={stats.available} label="Available" />
-      </View>
-      <View style={{ flexDirection: 'row', gap: spacing.md }}>
-        <StatTile value={stats.outfits} label="Outfits" />
-        <StatTile value={stats.daysWorn} label="Days recorded" />
-      </View>
-      <View style={{ flexDirection: 'row', gap: spacing.md }}>
-        <StatTile value={`${Math.round((stats.wornRecently / stats.garments) * 100)}%`} label="Worn in 90 days" />
         <StatTile value={stats.streak} label="Day streak" />
         <StatTile value={stats.daysThisMonth} label="This month" />
       </View>
+      {bars('Categories', categories.map((c) => ({ label: prettyName(c.parent_category ?? 'uncategorised'), n: c.n })))}
+      {bars('Colours', stats.colors.map((c) => ({ label: c.color, n: c.n })))}
+      {stats.brands.length > 0 ? bars('Brands', stats.brands.map((b) => ({ label: b.brand, n: b.n }))) : null}
       {list('Most worn', stats.mostWorn, noWear)}
       {list('Least worn', stats.leastWorn, noWear)}
       {list(`Never worn · ${stats.neverWorn}`, stats.neverWornSample, 'Everything has been worn at least once.')}
@@ -174,9 +180,6 @@ export default function InsightsScreen() {
           </React.Fragment>
         ))}
       </Card>
-      {bars('Categories', categories.map((c) => ({ label: prettyName(c.parent_category ?? 'uncategorised'), n: c.n })))}
-      {bars('Colours', stats.colors.map((c) => ({ label: c.color, n: c.n })))}
-      {stats.brands.length > 0 ? bars('Brands', stats.brands.map((b) => ({ label: b.brand, n: b.n }))) : null}
       <Button title="Share summary" variant="secondary" onPress={share} />
     </Screen>
   );

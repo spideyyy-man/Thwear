@@ -3,6 +3,7 @@ import { AccessibilityInfo, Alert, Pressable, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { radius, spacing, type, useTheme } from '../theme';
 import { dataChanged, errorText } from './screen-helpers';
+import { Pop } from './motion';
 
 export const UNDO_MS = 8000;
 
@@ -69,10 +70,10 @@ export function UndoProvider({ children }: { children: React.ReactNode }) {
       <View style={{ flex: 1 }}>
         {children}
         {shown ? (
+          <Pop key={shown.message} from={0.85} style={{ position: 'absolute', left: spacing.lg, right: spacing.lg, bottom: bottom + 80 }}>
           <View
             accessibilityLiveRegion="polite"
             style={{
-              position: 'absolute', left: spacing.lg, right: spacing.lg, bottom: bottom + 80,
               flexDirection: 'row', alignItems: 'center', gap: spacing.md,
               backgroundColor: t.text, borderRadius: radius.md, paddingLeft: spacing.lg,
             }}
@@ -82,6 +83,7 @@ export function UndoProvider({ children }: { children: React.ReactNode }) {
               <Text style={[type.label, { color: t.bg, fontWeight: '600' }]}>Undo</Text>
             </Pressable>
           </View>
+          </Pop>
         ) : null}
       </View>
     </Ctx.Provider>

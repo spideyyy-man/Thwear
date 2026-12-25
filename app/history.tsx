@@ -2,12 +2,12 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useDb } from '../src/providers/DatabaseProvider';
-import { AppText, Button, EmptyState, Rule, Screen, ScreenHeader, SectionHeader, Skeleton } from '../src/components/ui';
+import { AppText, Button, EmptyState, Rule, Screen, SectionHeader, Skeleton } from '../src/components/ui';
 import { GarmentThumb } from '../src/components/GarmentThumb';
 import { FadeIn, PressableScale } from '../src/components/motion';
 import { LoadError, errorText, useLoad } from '../src/components/screen-helpers';
 import { numeric, spacing, useTheme } from '../src/theme';
-import { formatDay, fromDateKey } from '../src/features/planner/dates';
+import { formatDay, formatMonth } from '../src/features/planner/dates';
 import type { WearEntry } from '../src/features/planner/repository';
 
 /** Days per page; the list adds one more so it can tell whether older days exist. */
@@ -15,10 +15,6 @@ const PAGE = 20;
 
 function monthKey(date: string): string {
   return date.slice(0, 7);
-}
-
-function monthLabel(key: string): string {
-  return fromDateKey(`${key}-01`).toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
 }
 
 /**
@@ -70,11 +66,9 @@ export default function WearHistoryScreen() {
   return (
     <Screen scroll>
       <FadeIn style={{ gap: spacing.lg }}>
-        <ScreenHeader
-          rule
-          title="Wear history"
-          subtitle={empty ? 'Every day you wear something, it is recorded here' : 'Every day you have recorded, newest first'}
-        />
+        <AppText variant="lede" color={t.muted}>
+          {empty ? 'Every day you wear something, it is recorded here.' : 'Every day you have recorded, newest first.'}
+        </AppText>
 
         {!data ? (
           <View style={{ gap: spacing.sm }}>
@@ -97,7 +91,7 @@ export default function WearHistoryScreen() {
                 <React.Fragment key={w.id}>
                   {firstOfMonth ? (
                     <View style={{ paddingTop: i === 0 ? 0 : spacing.lg }}>
-                      <SectionHeader title={monthLabel(monthKey(w.date))} />
+                      <SectionHeader title={formatMonth(w.date)} />
                       <Rule />
                     </View>
                   ) : (
@@ -109,17 +103,17 @@ export default function WearHistoryScreen() {
                     accessibilityLabel={`${formatDay(w.date)}, ${w.outfit_name}`}
                     style={{ gap: spacing.xs, paddingVertical: spacing.md }}
                   >
-                    <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: spacing.sm }}>
-                      <AppText variant="caption" color={t.muted} style={[numeric, { width: 76 }]}>
+                    <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: spacing.sm }}>
+                      <AppText variant="caption" color={t.muted} style={[numeric, { flex: 1 }]}>
                         {formatDay(w.date)}
-                      </AppText>
-                      <AppText variant="label" numberOfLines={2} style={{ flex: 1 }}>
-                        {w.outfit_name}
                       </AppText>
                       {w.outfit_id === null ? <AppText variant="caption" color={t.muted}>clothes</AppText> : null}
                     </View>
+                    <AppText variant="label" numberOfLines={2}>
+                      {w.outfit_name}
+                    </AppText>
                     {w.garments.length > 0 ? (
-                      <View style={{ flexDirection: 'row', gap: spacing.xxs, paddingLeft: 76 }}>
+                      <View style={{ flexDirection: 'row', gap: spacing.xxs }}>
                         {w.garments.map((g) => (
                           <GarmentThumb
                             key={g.id}
@@ -131,7 +125,7 @@ export default function WearHistoryScreen() {
                       </View>
                     ) : null}
                     {w.note ? (
-                      <AppText variant="caption" color={t.muted} style={{ paddingLeft: 76 }} numberOfLines={2}>
+                      <AppText variant="caption" color={t.muted} numberOfLines={2}>
                         “{w.note}”
                       </AppText>
                     ) : null}

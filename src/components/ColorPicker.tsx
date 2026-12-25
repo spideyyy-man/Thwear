@@ -1,35 +1,9 @@
 import React from 'react';
 import { Pressable, ScrollView, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { COLOR_SWATCHES } from '../features/garments/colors';
 import { AppText } from './ui';
 import { radius, spacing, useTheme } from '../theme';
-
-export interface ColorSwatch {
-  name: string;
-  hex: string;
-}
-
-/** A compact, common garment-colour palette. The stored value is the colour NAME (human, searchable). */
-export const COLOR_SWATCHES: ColorSwatch[] = [
-  { name: 'Black', hex: '#111318' },
-  { name: 'White', hex: '#F5F5F7' },
-  { name: 'Grey', hex: '#9CA3AF' },
-  { name: 'Navy', hex: '#1E3A5F' },
-  { name: 'Blue', hex: '#3B82F6' },
-  { name: 'Teal', hex: '#0F9B8E' },
-  { name: 'Green', hex: '#2FA84F' },
-  { name: 'Olive', hex: '#6B7A3A' },
-  { name: 'Yellow', hex: '#EAB308' },
-  { name: 'Orange', hex: '#EA7317' },
-  { name: 'Red', hex: '#DC2626' },
-  { name: 'Pink', hex: '#EC9BB6' },
-  { name: 'Purple', hex: '#7C3AED' },
-  { name: 'Brown', hex: '#7C4A2D' },
-  { name: 'Beige', hex: '#D8C4A0' },
-  { name: 'Cream', hex: '#F1E8D0' },
-  { name: 'Khaki', hex: '#A3946B' },
-  { name: 'Maroon', hex: '#7A1F2B' },
-];
 
 /** True when a swatch is light enough that a dark check mark / border reads better on it. */
 function isLight(hex: string): boolean {
@@ -68,7 +42,7 @@ export function ColorPicker({ value, onChange }: { value: string; onChange: (v: 
             accessibilityRole="button"
             accessibilityLabel={s.name}
             accessibilityState={{ selected: on }}
-            style={{ alignItems: 'center', width: 46 }}
+            style={{ alignItems: 'center', minWidth: 48 }}
           >
             <View
               style={{

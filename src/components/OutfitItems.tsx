@@ -47,7 +47,7 @@ export function OutfitItems({
         <View key={g.id}>
           {i > 0 ? <Rule /> : null}
           <View style={{ flexDirection: 'row', gap: spacing.sm, alignItems: 'center', paddingVertical: spacing.sm, paddingLeft: spacing.sm, paddingRight: spacing.xs }}>
-            <GarmentThumb uri={g.image_path} style={{ width: 50 }} iconSize={18} />
+            <GarmentThumb uri={g.image_path} fit="contain" style={{ width: 45, aspectRatio: 3 / 4 }} iconSize={18} />
             <Pressable
               accessibilityRole={onOpen ? 'button' : undefined}
               disabled={!onOpen}
@@ -57,7 +57,7 @@ export function OutfitItems({
               <AppText variant="body" numberOfLines={1}>{garmentLabel(g)}</AppText>
               <AppText variant="caption" color={t.muted} numberOfLines={1}>
                 {g.class_id ? prettyName(classById(g.class_id)?.name ?? 'unknown') : 'Uncategorised'}
-                {g.available ? '' : ' · unavailable'}
+                {g.retired_at ? ` · ${(g.retired_reason ?? 'Retired').toLowerCase()}` : g.available ? '' : ' · unavailable'}
               </AppText>
             </Pressable>
             {control('chevron-up', `Move ${garmentLabel(g)} up`, () => move(i, -1), i === 0)}

@@ -8,6 +8,7 @@ import type { ValidationResult } from '../outfits/validation';
 import type { GarmentAttributes } from './repository';
 import type { Garment, GarmentUpdate } from './types';
 import {
+  PRICE_HELP,
   centsToPriceText,
   isIsoDate,
   isValidCurrencyText,
@@ -60,7 +61,7 @@ export function garmentEditForm(g: Garment, attrs: GarmentAttributes): GarmentEd
     store: attrs.store ?? '',
     care: attrs.care ?? '',
     purchaseDate: g.purchase_date ?? '',
-    purchasePrice: centsToPriceText(g.purchase_price_cents),
+    purchasePrice: centsToPriceText(g.purchase_price_cents, g.purchase_currency),
     currency: g.purchase_currency ?? '',
   };
 }
@@ -88,7 +89,7 @@ export function garmentEditChanges(initial: GarmentEditForm, edited: GarmentEdit
     patch.purchase_date = day || null;
   }
   if (edited.purchasePrice !== initial.purchasePrice) {
-    const cents = parsePriceToCents(edited.purchasePrice);
+    const cents = parsePriceToCents(edited.purchasePrice, edited.currency);
     // An invalid value is reported by validateGarmentEdit before this patch is ever applied; store
     // nothing rather than a half-typed number.
     patch.purchase_price_cents = typeof cents === 'number' ? cents : null;
@@ -111,8 +112,9 @@ export function validateGarmentEdit(changes: GarmentEditChanges, form: GarmentEd
   if ('purchase_date' in changes.patch && form.purchaseDate.trim() && !isIsoDate(form.purchaseDate)) {
     errors.push('Enter the purchase date as YYYY-MM-DD.');
   }
-  if ('purchase_price_cents' in changes.patch && parsePriceToCents(form.purchasePrice) === 'invalid') {
-    errors.push('Enter the purchase price as a number, e.g. 49.99.');
+  // A new currency can rule out the decimals of a price that was fine before.
+  if (('purchase_price_cents' in changes.patch || 'purchase_currency' in changes.patch) && parsePriceToCents(form.purchasePrice, form.currency) === 'invalid') {
+    errors.push(PRICE_HELP);
   }
   if ('purchase_currency' in changes.patch && !isValidCurrencyText(form.currency)) {
     errors.push('Enter the currency as a three-letter code, e.g. USD.');
