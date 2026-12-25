@@ -242,11 +242,19 @@ export default function PackingListScreen() {
   const setPacked = (garmentId: string, packed: boolean) =>
     void ticks(() => packing.setPacked(id, garmentId, packed)).then(reload, (e) => Alert.alert('Could not update the tick', errorText(e)));
 
+  // In the same queue as the ticks, so Undo knows about the ones tapped just before.
   const setAll = (packed: boolean) =>
-    void run(async () => {
+    void ticks(async () => {
+      const changed = ((await packing.get(id))?.items ?? []).filter((i) => i.packed !== packed).map((i) => i.garment_id);
       await packing.setAllPacked(id, packed);
-      reload();
-    }, 'Could not update the list');
+      undo.offer({
+        message: packed ? 'Ticked everything' : 'Cleared the ticks',
+        undo: () =>
+          ticks(async () => {
+            for (const garmentId of changed) await packing.setPacked(id, garmentId, !packed);
+          }),
+      });
+    }).then(reload, (e) => Alert.alert('Could not update the list', errorText(e)));
 
   const removeItem = (garmentId: string, name: string) =>
     confirmDestructive('Take off the list', `Remove ${name} from ${list.name}? It stays in your closet.`, 'Remove', () =>
@@ -315,7 +323,7 @@ export default function PackingListScreen() {
             {list.note ? <AppText variant="lede" color={t.muted}>{list.note}</AppText> : null}
 
             <View style={{ gap: spacing.sm }}>
-              <View style={{ flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', gap: spacing.md }}>
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'baseline', justifyContent: 'space-between', gap: spacing.md }}>
                 <AppText variant="label">{packedLabel(packedCount, items.length)}</AppText>
                 {items.length > 0 ? (
                   <Button

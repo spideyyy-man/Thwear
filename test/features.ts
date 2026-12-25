@@ -252,6 +252,10 @@ async function main() {
       [['a', 2, 5_000], ['b', 2, 2_500]],
       'worst value first; unpriced and unworn garments are left out',
     );
+    // 100,000 yen a wear is not dearer than 50 dollars a wear: they cannot be compared.
+    await garment(c, 'yen', { purchase_price_cents: 10_000_000, purchase_currency: 'JPY' });
+    await c.planner.addToDay('2026-03-01', 'yen', NOW);
+    assert.deepEqual((await loadInsights(c.db)).costPerWear.map((g) => g.id), ['a', 'b', 'yen'], 'the most used currency first');
   });
 
   await check('outfits: selection order, reorder, add, duplicate', async () => {

@@ -35,7 +35,8 @@ export function tripWhen(start: string, today: string): string | null {
 /**
  * The nearest trip worth a reminder: a list with a start date, not yet packed in full, either
  * starting within `windowDays` or already under way. A trip with no end date counts as under way
- * for the same window after it started. Nothing here changes data; a list with no dates never
+ * for the same window after it started. A trip still to start comes before one under way, whose packing is
+ * mostly over. Nothing here changes data; a list with no dates never
  * reminds, because there is no day to remind about.
  */
 export function tripReminder(
@@ -55,7 +56,8 @@ export function tripReminder(
     candidates.push({ list, startsIn, when: tripWhen(list.start_date, today) ?? 'Soon' });
   }
   if (candidates.length === 0) return null;
-  // A trip under way has a negative day count, so it sorts ahead of the one starting soonest.
-  const best = candidates.reduce((a, b) => (b.startsIn < a.startsIn ? b : a));
+  // Started trips rank after every coming one, the latest start first.
+  const rank = ({ startsIn }: { startsIn: number }) => (startsIn < 0 ? windowDays - startsIn : startsIn);
+  const best = candidates.reduce((a, b) => (rank(b) < rank(a) ? b : a));
   return { list: best.list, when: best.when };
 }

@@ -1,17 +1,18 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useState } from 'react';
 import { View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useDb } from '../src/providers/DatabaseProvider';
 import { AppText, Button, EmptyState, Rule, Screen, SectionHeader, Skeleton } from '../src/components/ui';
 import { GarmentThumb } from '../src/components/GarmentThumb';
 import { FadeIn, PressableScale } from '../src/components/motion';
-import { LoadError, errorText, useLoad } from '../src/components/screen-helpers';
+import { LoadError, useLoad } from '../src/components/screen-helpers';
 import { numeric, spacing, useTheme } from '../src/theme';
 import { formatDay, formatMonth } from '../src/features/planner/dates';
-import type { WearEntry } from '../src/features/planner/repository';
 
 /** Days per page; the list adds one more so it can tell whether older days exist. */
 const PAGE = 20;
+/** How many days were open last time. Opening one leaves this screen, so coming back must not start over. */
+let opened = PAGE;
 
 function monthKey(date: string): string {
   return date.slice(0, 7);
@@ -26,42 +27,26 @@ export default function WearHistoryScreen() {
   const t = useTheme();
   const router = useRouter();
   const { planner } = useDb();
-  const [extra, setExtra] = useState<WearEntry[]>([]);
-  const [more, setMore] = useState<'idle' | 'busy' | 'done'>('idle');
-  const [moreError, setMoreError] = useState<string | null>(null);
+  const [limit, setLimit] = useState(opened);
 
-  const fetcher = useCallback(() => planner.historyPage(PAGE + 1, 0), [planner]);
-  const { data, error, reload } = useLoad(fetcher, { onResume: false }); // a reload would drop the older pages already opened
+  const fetcher = useCallback(async () => ({ limit, days: await planner.historyPage(limit + 1) }), [planner, limit]);
+  const { data, error, reload } = useLoad(fetcher);
 
-  // A fresh first page (on focus) replaces any pages loaded after it.
-  useEffect(() => {
-    setExtra([]);
-    setMore('idle');
-    setMoreError(null);
-  }, [data]);
-
-  const first = data ? data.slice(0, PAGE) : [];
-  const rows = [...first, ...extra];
-  const hasMore = more !== 'done' && ((data?.length ?? 0) > PAGE || extra.length > 0);
+  // The days already open stay on screen while older ones load, and when that fails.
+  const older = data != null && data.limit < limit;
+  const loading = older && !error;
+  const rows = data ? data.days.slice(0, data.limit) : [];
+  const hasMore = data != null && data.days.length > data.limit;
 
   const loadMore = () => {
-    setMore('busy');
-    setMoreError(null);
-    planner.historyPage(PAGE + 1, PAGE + extra.length).then(
-      (page) => {
-        setExtra((prev) => [...prev, ...page.slice(0, PAGE)]);
-        setMore(page.length > PAGE ? 'idle' : 'done');
-      },
-      (e) => {
-        setMoreError(errorText(e));
-        setMore('idle');
-      },
-    );
+    if (older) return reload();
+    opened = limit + PAGE;
+    setLimit(opened);
   };
 
-  if (error) return <Screen><LoadError message={error} onRetry={reload} /></Screen>;
+  if (error && !older) return <Screen><LoadError message={error} onRetry={reload} /></Screen>;
 
-  const empty = data != null && data.length === 0;
+  const empty = data != null && data.days.length === 0;
 
   return (
     <Screen scroll>
@@ -81,7 +66,7 @@ export default function WearHistoryScreen() {
             icon="calendar-outline"
             title="Nothing worn yet"
             message="Mark a day as worn from Plan, or log individual clothes, and it will appear here with the pieces you had on."
-            action={<Button title="Open Plan" variant="secondary" onPress={() => router.push('/plan')} />}
+            action={<Button title="Open Plan" variant="secondary" onPress={() => router.dismissTo('/plan')} />}
           />
         ) : (
           <View>
@@ -98,7 +83,7 @@ export default function WearHistoryScreen() {
                     <Rule />
                   )}
                   <PressableScale
-                    onPress={() => router.push({ pathname: '/plan', params: { date: w.date } })}
+                    onPress={() => router.dismissTo({ pathname: '/plan', params: { date: w.date } })}
                     accessibilityRole="button"
                     accessibilityLabel={`${formatDay(w.date)}, ${w.outfit_name}`}
                     style={{ gap: spacing.xs, paddingVertical: spacing.md }}
@@ -133,12 +118,12 @@ export default function WearHistoryScreen() {
                 </React.Fragment>
               );
             })}
-            {moreError ? <AppText variant="caption" color={t.danger}>{moreError}</AppText> : null}
+            {error ? <AppText variant="caption" color={t.danger}>{error}</AppText> : null}
             {hasMore ? (
               <Button
-                title={more === 'busy' ? 'Loading…' : 'Load older days'}
+                title={loading ? 'Loading…' : 'Load older days'}
                 variant="secondary"
-                disabled={more === 'busy'}
+                disabled={loading}
                 onPress={loadMore}
                 style={{ marginTop: spacing.lg }}
               />

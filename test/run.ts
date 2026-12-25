@@ -1206,8 +1206,12 @@ async function main() {
       '2026-05-04',
     );
     ok(
-      'trip reminder: a trip under way comes first',
-      runningTrip?.list.name === 'Now' && runningTrip.when === 'Started yesterday',
+      'trip reminder: a coming trip hides one under way, which shows when nothing else is coming',
+      runningTrip?.list.name === 'Future' &&
+        tripReminder(
+          [tripList({ name: 'Long', start_date: '2026-01-10', end_date: '2026-06-10' }), tripList({ name: 'Now', start_date: '2026-05-03' })],
+          '2026-05-04',
+        )?.when === 'Started yesterday',
     );
     ok(
       'trip reminder: an undated end keeps a trip alive for one window only',

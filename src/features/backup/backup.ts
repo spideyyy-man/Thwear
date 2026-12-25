@@ -4,6 +4,7 @@
  */
 import type { SQLiteDB, SqlParam } from '../../db/port';
 import { MIGRATIONS } from '../../db/migrations';
+import { PENDING_SHOTS, pendingShots } from '../ingestion/pendingShots';
 import { ZipWriter, readZipEntries, readZipEntry, type ByteReader, type ByteWriter, type ZipEntry } from './zip';
 
 export const BACKUP_FORMAT = 1;
@@ -17,6 +18,14 @@ export const BACKUP_TABLES = [
   'preferences',
 ] as const;
 type Table = (typeof BACKUP_TABLES)[number];
+/** Set with the wipe itself, and cleared once the photo files are gone too. */
+const WIPE_PENDING = 'wipe_pending';
+/** About files on this phone, so of no use in a backup. */
+const DEVICE_ONLY: SqlParam[] = [WIPE_PENDING, PENDING_SHOTS];
+/** Tables whose rows are known by something other than an id. */
+const NO_ID: readonly Table[] = [
+  'outfit_garments', 'outfit_plans', 'wear_log_garments', 'collection_outfits', 'packing_list_items', 'blocked_pairs', 'preferences',
+];
 /** Tables added after format 1 shipped: a backup from an older schema legitimately lacks them. */
 const SINCE: Partial<Record<Table, number>> = {
   collections: 8,
@@ -67,6 +76,7 @@ export async function createBackup(
 ): Promise<Manifest> {
   const data = {} as Data;
   for (const t of BACKUP_TABLES) data[t] = await db.getAllAsync<Row>(`SELECT * FROM ${t}`);
+  data.preferences = data.preferences.filter((row) => !DEVICE_ONLY.includes(row.key!));
 
   const zip = new ZipWriter(out);
   const names = new Map<string, string>();
@@ -136,6 +146,10 @@ export async function inspectBackup(r: ByteReader): Promise<Inspected> {
   if (manifest.format !== BACKUP_FORMAT) {
     throw new Error(`Backup format ${manifest.format} is not supported by this version (expects ${BACKUP_FORMAT}).`);
   }
+  // It is stored as the date of the last backup, after the swap, when nothing may fail any more.
+  if (typeof manifest.exportedAt !== 'string' || Number.isNaN(Date.parse(manifest.exportedAt))) {
+    throw new Error('Backup is corrupt: its date cannot be read.');
+  }
   if (!(manifest.schemaVersion <= SCHEMA)) {
     throw new Error('This backup was made by a newer version of thwear. Update the app, then restore.');
   }
@@ -152,6 +166,8 @@ export async function inspectBackup(r: ByteReader): Promise<Inspected> {
     for (const row of rows) {
       const scalar = (v: unknown) => v === null || typeof v === 'string' || typeof v === 'number';
       if (!row || typeof row !== 'object' || !Object.values(row).every(scalar)) throw new Error(`Backup is corrupt: bad record in ${t}.`);
+      // SQLite would accept an empty id, and nothing could open or delete that record again.
+      if (!NO_ID.includes(t) && (typeof row.id !== 'string' || !row.id)) throw new Error(`Backup is corrupt: a record in ${t} has no id.`);
       const path = col ? row[col] : null;
       if (path != null && !(typeof path === 'string' && (listed.has(path) || MISSING_NAME.test(path)))) {
         throw new Error(`Backup is corrupt: ${t} refers to an unknown photo.`);
@@ -180,6 +196,30 @@ async function referencedPaths(db: SQLiteDB): Promise<string[]> {
 /** Delete every user record. Call inside a transaction. */
 export async function clearUserData(db: SQLiteDB): Promise<void> {
   for (const t of [...BACKUP_TABLES].reverse()) await db.execAsync(`DELETE FROM ${t}`);
+}
+
+/** "Delete all data", first half: every record, and a note that the files must follow. */
+export async function wipeRecords(db: SQLiteDB): Promise<void> {
+  await db.withTransactionAsync(async () => {
+    await clearUserData(db);
+    await db.runAsync("INSERT INTO preferences (key, value) VALUES (?, 'true')", [WIPE_PENDING]);
+  });
+}
+
+/** Second half: the files. Called again at every start until it has worked, in case the app was closed in between. */
+export async function finishWipe(db: SQLiteDB, images: { deleteAll(): Promise<void> }): Promise<void> {
+  if (!(await db.getFirstAsync('SELECT 1 AS x FROM preferences WHERE key = ?', [WIPE_PENDING]))) return;
+  // After a failed attempt the user may have added clothes: those photos stay, and the clean-up at start takes the old ones.
+  if ((await referencedPaths(db)).length === 0 && (await pendingShots(db)).length === 0) await images.deleteAll();
+  try {
+    // Deleted text stays readable in the database file until the file is rewritten.
+    await db.execAsync('VACUUM');
+    await db.execAsync('PRAGMA wal_checkpoint(TRUNCATE)');
+  } catch (e) {
+    console.warn('Could not rewrite the database file; trying again on the next start', e);
+    return;
+  }
+  await db.runAsync('DELETE FROM preferences WHERE key = ?', [WIPE_PENDING]);
 }
 
 /**

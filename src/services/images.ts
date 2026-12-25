@@ -3,9 +3,10 @@
 // this storage layer unchanged and fully supported.
 import * as FileSystem from 'expo-file-system/legacy';
 import { Image } from 'expo-image';
-import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
+import { ImageManipulator, SaveFormat, type ImageRef } from 'expo-image-manipulator';
 import { serialQueue } from '../db/serialize';
 import { cropRect, type Trim } from '../features/garments/crop';
+import { isInside } from '../features/ingestion/service';
 
 /**
  * Local image storage. Original photos live under documentDirectory/wardrobe/originals and are never
@@ -18,10 +19,11 @@ const PROCESSED = ROOT + 'processed/';
 const CACHE = FileSystem.cacheDirectory ?? '';
 const THUMBS = CACHE + 'thumbs/';
 /**
- * Where expo-camera, expo-image-picker and expo-image-manipulator leave full copies of photos. Emptied only
- * by "Delete all data": a photo taken just before Android closed the app waits in one of them.
+ * Where expo-camera, expo-image-picker and expo-image-manipulator leave full copies of photos. A copy goes once
+ * its import is saved; the folders are emptied only by "Delete all data", as unfinished photos wait in them.
  */
 const PHOTO_CACHES = ['Camera', 'ImagePicker', 'ImageManipulator'];
+const MB = 1024 * 1024;
 const THUMB_WIDTH = 360;
 /** Longest side of a stored photo: sharp on any phone, and a large wardrobe still fits in one backup. */
 const MAX_SIDE = 2000;
@@ -29,7 +31,7 @@ const oneAtATime = serialQueue();
 /** Thumbnails known to be on disk this session, by photo path, so a remounted cell shows its photo at once. */
 const ready = new Map<string, string>();
 // Photo file names are unique (new ids per save), so the path identifies the content.
-const thumbPath = (path: string) => THUMBS + path.replace(/[^a-zA-Z0-9]/g, '_').slice(-120) + '.jpg';
+const thumbPath = (path: string, ext = '.webp') => THUMBS + path.replace(/[^a-zA-Z0-9]/g, '_').slice(-120) + ext;
 
 function extensionOf(uri: string): string {
   const m = /\.(jpg|jpeg|png|heic|webp)(?:\?|$)/i.exec(uri);
@@ -37,7 +39,13 @@ function extensionOf(uri: string): string {
 }
 
 async function copyOriginal(uri: string, dest: string): Promise<{ path: string; bytes: number | null }> {
-  await FileSystem.copyAsync({ from: uri, to: dest });
+  try {
+    await FileSystem.copyAsync({ from: uri, to: dest });
+  } catch (e) {
+    // A full phone leaves the first part of the photo behind.
+    await FileSystem.deleteAsync(dest, { idempotent: true }).catch(() => {});
+    throw e;
+  }
   return { path: dest, bytes: await sizeOf(dest) };
 }
 
@@ -46,10 +54,25 @@ async function sizeOf(path: string): Promise<number | null> {
   return info.exists && 'size' in info ? (info.size as number) : null;
 }
 
+/** Android does not report a full disk while encoding, which would leave a cut-off photo. */
+async function needRoom(bytes: number): Promise<void> {
+  if ((await FileSystem.getFreeDiskStorageAsync()) < bytes) throw new Error('No space left on device');
+}
+
+/** Write an edited photo into the originals, as the kind of file it came from: JPEG would turn see-through parts black. */
+async function storeEncoded(image: ImageRef, from: string, id: string, compress: number): Promise<{ path: string; bytes: number | null }> {
+  await needRoom(Math.max(32 * MB, image.width * image.height * 4));
+  const kept = extensionOf(from);
+  const [ext, format] =
+    kept === '.png' ? [kept, SaveFormat.PNG] : kept === '.webp' ? [kept, SaveFormat.WEBP] : ['.jpg', SaveFormat.JPEG];
+  const result = await image.saveAsync({ format, compress });
+  const path = ORIGINALS + id + ext;
+  await FileSystem.moveAsync({ from: result.uri, to: path });
+  return { path, bytes: await sizeOf(path) };
+}
+
 /** Store a copy scaled down to MAX_SIDE. Null when the photo is already small enough to keep as it is. */
 async function storeSmaller(uri: string, id: string) {
-  // Android does not report a full disk while encoding, which would leave a cut-off photo. A plain copy does.
-  if ((await FileSystem.getFreeDiskStorageAsync()) < 32 * 1024 * 1024) return null;
   // Decoded within these bounds and never enlarged, so a result below them means the photo already fits.
   const context = ImageManipulator.manipulate(uri, { maxWidth: MAX_SIDE, maxHeight: MAX_SIDE });
   try {
@@ -57,13 +80,7 @@ async function storeSmaller(uri: string, id: string) {
     try {
       const { width, height } = image;
       if (Math.max(width, height) < MAX_SIDE - 2) return null; // 2: decoders round differently
-      const kept = extensionOf(uri);
-      const [ext, format] =
-        kept === '.png' ? [kept, SaveFormat.PNG] : kept === '.webp' ? [kept, SaveFormat.WEBP] : ['.jpg', SaveFormat.JPEG];
-      const result = await image.saveAsync({ format, compress: 0.85 });
-      const path = ORIGINALS + id + ext;
-      await FileSystem.moveAsync({ from: result.uri, to: path });
-      return { path, bytes: await sizeOf(path), width, height };
+      return { ...(await storeEncoded(image, uri, id, 0.85)), width, height };
     } finally {
       image.release(); // a batch would otherwise hold every decoded photo in memory
     }
@@ -81,8 +98,10 @@ export const ImageService = {
         ready.set(path, dest);
         return dest;
       }
+      await needRoom(4 * MB);
       const rendered = await ImageManipulator.manipulate(path).resize({ width: THUMB_WIDTH }).renderAsync();
-      const result = await rendered.saveAsync({ format: SaveFormat.JPEG, compress: 0.8 });
+      // WebP keeps see-through parts, which JPEG would turn black.
+      const result = await rendered.saveAsync({ format: SaveFormat.WEBP, compress: 0.8 });
       await FileSystem.makeDirectoryAsync(THUMBS, { intermediates: true });
       await FileSystem.moveAsync({ from: result.uri, to: dest });
       ready.set(path, dest);
@@ -135,9 +154,8 @@ export const ImageService = {
   async crop(path: string, trim: Trim, id: string): Promise<{ path: string; bytes: number | null }> {
     const full = await ImageManipulator.manipulate(path).renderAsync();
     const rendered = await ImageManipulator.manipulate(path).crop(cropRect(full.width, full.height, trim)).renderAsync();
-    const result = await rendered.saveAsync({ format: SaveFormat.JPEG, compress: 0.92 });
     await this.ensureDirs();
-    return copyOriginal(result.uri, ORIGINALS + id + '.jpg');
+    return storeEncoded(rendered, path, id, 0.92);
   },
 
   /** Remove every photo and every copy of one. Unlike deleteFile, a failure is reported: the user asked for erasure. */
@@ -158,9 +176,19 @@ export const ImageService = {
   /** Write a rotated copy beside the originals. The source file is left untouched. */
   async rotate(path: string, id: string): Promise<{ path: string; bytes: number | null }> {
     const rendered = await ImageManipulator.manipulate(path).rotate(90).renderAsync();
-    const result = await rendered.saveAsync({ format: SaveFormat.JPEG, compress: 0.92 });
     await this.ensureDirs();
-    return copyOriginal(result.uri, ORIGINALS + id + '.jpg');
+    return storeEncoded(rendered, path, id, 0.92);
+  },
+
+  /** Deletes the camera's or picker's own copy of a photo. Any other file is left alone. Never throws. */
+  async discardSource(uri: string): Promise<void> {
+    if (PHOTO_CACHES.some((name) => isInside(uri, CACHE + name + '/'))) await this.deleteFile(uri);
+  },
+
+  /** The same picture, byte for byte. */
+  async sameFile(a: string, b: string): Promise<boolean> {
+    const [x, y] = await Promise.all([a, b].map((path) => FileSystem.getInfoAsync(path, { md5: true })));
+    return !!x?.exists && !!y?.exists && !!x.md5 && x.md5 === y.md5;
   },
 
   /**
@@ -174,6 +202,7 @@ export const ImageService = {
       await FileSystem.deleteAsync(path, { idempotent: true });
       // A deleted photo must not live on as a thumbnail.
       await FileSystem.deleteAsync(thumbPath(path), { idempotent: true });
+      await FileSystem.deleteAsync(thumbPath(path, '.jpg'), { idempotent: true }); // from older versions
     } catch {
       // swallow: this is best-effort recovery, not a user-facing operation
     }

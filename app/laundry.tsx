@@ -27,10 +27,16 @@ export default function LaundryScreen() {
   if (!data) return <LoadingView />;
 
   const { washing, mending } = data;
-  const chosen = washing.filter((g) => picked.includes(g.id)).map((g) => g.id);
-  const markClean = (ids: string[]) =>
+  const chosen = washing.filter((g) => picked.includes(g.id));
+  const markClean = (clean: typeof washing) =>
     void run(async () => {
-      await garments.setAvailableMany(ids, true, nowIso());
+      await garments.setAvailableMany(clean.map((g) => g.id), true, nowIso());
+      undo.offer({
+        message: clean.length === 1 ? `${garmentLabel(clean[0]!)} is clean` : `${clean.length} garments are clean`,
+        undo: async () => {
+          for (const g of clean) await garments.setLaundryMany([g.id], nowIso(), g.laundry_since ?? undefined);
+        },
+      });
       setPicked([]);
       reload();
     }, 'Could not update the laundry');
@@ -51,7 +57,7 @@ export default function LaundryScreen() {
           icon="water-outline"
           title="Nothing in the wash"
           message="Clothes in laundry, and clothes that need a repair, are listed here."
-          action={<Button title="Open closet" onPress={() => router.push('/closet')} />}
+          action={<Button title="Open closet" onPress={() => router.dismissTo('/closet')} />}
         />
       </Screen>
     );
@@ -65,7 +71,7 @@ export default function LaundryScreen() {
           <Button
             title={chosen.length ? `Mark ${chosen.length} clean` : 'Mark all clean'}
             loading={busy}
-            onPress={() => markClean(chosen.length ? chosen : washing.map((g) => g.id))}
+            onPress={() => markClean(chosen.length ? chosen : washing)}
           />
         ) : undefined
       }

@@ -10,9 +10,9 @@ import { LoadError, confirmDestructive, useAction, useLoad } from '../src/compon
 import { spacing, useTheme } from '../src/theme';
 import { newId, nowIso } from '../src/services/ids';
 import { garmentLabel } from '../src/features/garments/display';
-import { launderWorn } from '../src/features/garments/laundry';
 import { OCCASIONS } from '../src/features/outfits/validation';
 import { formatDay, toDateKey } from '../src/features/planner/dates';
+import { recordWear } from '../src/features/planner/record';
 import { WearConflictError } from '../src/features/planner/repository';
 import { suggest } from '../src/features/suggest/engine';
 import { blockPair, clearBlockedPairs, loadSuggestData, outfitReasons, readyOutfits, unblockPair } from '../src/features/suggest/repository';
@@ -127,14 +127,14 @@ export default function SuggestScreen() {
       // A day keeps its note when the clothes change.
       const note = (await planner.wornBetween(day, day))[0]?.note ?? null;
       try {
-        if (outfit) await planner.markWorn(day, outfit.id, note, nowIso(), { replace });
-        else await planner.markWornGarments(day, ids, note, nowIso(), { replace });
+        await recordWear({ prefs, planner, garments }, day, day, nowIso(), () =>
+          outfit ? planner.markWorn(day, outfit.id, note, nowIso(), { replace }) : planner.markWornGarments(day, ids, note, nowIso(), { replace }),
+        );
       } catch (e) {
         if (!(e instanceof WearConflictError)) throw e;
         recorded = e.outfitName;
         return;
       }
-      await launderWorn({ prefs, planner, garments }, day, day, nowIso(), ids);
       setWornKey(`${day} ${look.key}`);
       AccessibilityInfo.announceForAccessibility?.('Recorded as worn today');
     }, 'Could not record it').then(() => {

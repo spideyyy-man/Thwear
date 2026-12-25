@@ -4,7 +4,7 @@ import { AppText } from './ui';
 import { GarmentThumb } from './GarmentThumb';
 import { spacing, useTheme } from '../theme';
 import { arrangeLook } from '../features/outfits/look';
-import { classById } from '../taxonomy/taxonomy';
+import { classById, prettyName } from '../taxonomy/taxonomy';
 
 interface Thumbed {
   id: string;
@@ -20,8 +20,9 @@ export function OutfitComposition({ garments }: { garments: Thumbed[] }) {
   const tile = (g: Thumbed, width: '100%' | '49%' | '32%', ratio: number) => (
     <GarmentThumb key={g.id} uri={g.image_path} fit="contain" style={{ width, aspectRatio: ratio, borderWidth: 1, borderColor: t.border }} />
   );
+  const clothes = garments.map((g) => prettyName(classById(g.class_id ?? -1)?.name ?? 'garment')).join(', ');
   return (
-    <View style={{ flexDirection: 'row', gap: spacing.sm }}>
+    <View accessible accessibilityRole="image" accessibilityLabel={clothes} style={{ flexDirection: 'row', gap: spacing.sm }}>
       <View style={{ flex: 3, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'flex-start', justifyContent: 'space-between', rowGap: spacing.sm }}>
         {/* One piece fills the area; two or three stand side by side; four make a grid. */}
         {main.map((g) =>

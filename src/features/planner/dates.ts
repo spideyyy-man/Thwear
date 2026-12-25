@@ -44,6 +44,9 @@ export function formatMonth(key: string): string {
   return fromDateKey(`${key.slice(0, 7)}-01`).toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
 }
 
+/** Says the year only when it is not this one. */
 export function formatDay(key: string): string {
-  return fromDateKey(key).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' });
+  const date = fromDateKey(key);
+  const year = date.getFullYear() === new Date().getFullYear() ? undefined : 'numeric';
+  return date.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short', year });
 }

@@ -74,7 +74,7 @@ export function ClassPicker({ value, onChange }: { value: number | null; onChang
           </View>
           <Rule />
           <TextField value={q} onChangeText={setQ} placeholder="Search categories" label="Search categories" />
-          <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: spacing.xxl }}>
+          <ScrollView keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" contentContainerStyle={{ paddingBottom: spacing.xxl }}>
             {filtered.length === 0 ? <AppText variant="body" color={t.muted}>No category matches.</AppText> : null}
             {MACRO_CATEGORIES.map((m) => {
               const classes = filtered.filter((c) => c.macro_category_id === m.id);

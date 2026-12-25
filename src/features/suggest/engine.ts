@@ -104,6 +104,8 @@ const WARM_FROM = 24;
 const RECENT_DAYS = 2;
 const RESTED_DAYS = 60;
 const DRAWS = 200;
+/** shortcut: a closet with more pairs than this may miss a rare look; raise it when phones allow. */
+const PAIRS = 20_000;
 /** The choice is among this many of the best looks, none of them this much worse than the best. */
 const BEST = 5;
 const CLOSE = 4;
@@ -157,13 +159,14 @@ function goTogether<T>(top: Ready<T>, bottom: Ready<T>): boolean {
 const pairs = <T extends Piece>(top: Ready<T>, bottom: Ready<T>, blocked: ReadonlySet<string>) =>
   goTogether(top, bottom) && !blocked.has(pairKey(top.piece.id, bottom.piece.id));
 
-/** Every full garment and every top with a bottom. Goes round the bottoms, so neighbours differ in both. */
-function* bases<T extends Piece>(pool: Ready<T>[], blocked: ReadonlySet<string>): Generator<Ready<T>[]> {
+/** Every full garment and every top with a bottom, up to `limit` pairs. Goes round the bottoms, so neighbours differ in both. */
+function* bases<T extends Piece>(pool: Ready<T>[], blocked: ReadonlySet<string>, limit = Infinity): Generator<Ready<T>[]> {
   for (const p of pool) if (p.slot === 'full') yield [p];
   const tops = pool.filter((p) => p.slot === 'top');
   const bottoms = pool.filter((p) => p.slot === 'bottom');
   for (let step = 0; step < bottoms.length; step++) {
     for (const [i, top] of tops.entries()) {
+      if (limit-- <= 0) return;
       const bottom = bottoms[(i + step) % bottoms.length]!;
       if (pairs(top, bottom, blocked)) yield [top, bottom];
     }
@@ -300,6 +303,8 @@ export function suggest<T extends Piece>(items: T[], options: SuggestOptions): {
   const rested = (pool: Ready<T>[]) => (pool.some(isRested) ? pool.filter(isRested) : pool);
   const wantsLayer = options.layer || (temperature !== null && temperature < LAYER_BELOW);
 
+  const keyOf = (base: Ready<T>[]) => base.map((p) => p.piece.id).join('|');
+
   const draw = (pool: Ready<T>[]): Ready<T>[][] => {
     const [fulls, tops, bottoms] = (['full', 'top', 'bottom'] as const).map((slot) => pool.filter((p) => p.slot === slot)) as [Ready<T>[], Ready<T>[], Ready<T>[]];
     const separates = tops.length && bottoms.length ? Math.max(tops.length, bottoms.length) : 0;
@@ -313,12 +318,18 @@ export function suggest<T extends Piece>(items: T[], options: SuggestOptions): {
       const [top, bottom] = [pick(tops), pick(bottoms)];
       if (pairs(top, bottom, blocked)) drawn.push([top, bottom]);
     }
-    // Chance can miss the few looks that many blocks leave.
-    if (!drawn.length) for (const look of bases(pool, blocked)) if (drawn.push(look) === DRAWS) break;
+    // Chance can miss the few looks that many blocks or mismatches leave, so go through them in turn.
+    if (new Set(drawn.filter(sensible).map(keyOf)).size < 2) {
+      let found = 0;
+      for (const look of bases(pool, blocked, PAIRS)) {
+        if (sensible(look)) {
+          drawn.push(look);
+          if (++found === DRAWS) break;
+        } else if (drawn.length < DRAWS) drawn.push(look);
+      }
+    }
     return drawn;
   };
-
-  const keyOf = (base: Ready<T>[]) => base.map((p) => p.piece.id).join('|');
 
   /** Layers warm enough for the day, or else the warmest there are. A raincoat only when nothing else is left. */
   const warmLayers = (pool: Ready<T>[]) => {
@@ -358,9 +369,10 @@ export function suggest<T extends Piece>(items: T[], options: SuggestOptions): {
     }
     const ranked = [...best].sort(([, a], [, b]) => b.score - a.score);
     const unseen = ranked.filter(([key]) => !seen.includes(key));
-    const again = ranked.filter(([key]) => key !== seen.at(-1));
-    const choice = [unseen, again, ranked].find((list) => list.length)!.slice(0, BEST);
-    const [key, { look }] = pick(choice.filter(([, { score }]) => score > choice[0]![1].score - CLOSE));
+    // Once all have been shown they come round again, the one shown longest ago first.
+    const [key, { look }] = unseen.length
+      ? pick(unseen.slice(0, BEST).filter(([, { score }]) => score > unseen[0]![1].score - CLOSE))
+      : ranked.sort(([a], [b]) => seen.lastIndexOf(a) - seen.lastIndexOf(b))[0]!;
 
     const layer = layerOf(look);
     const light = !!layer && temperature !== null && temperature < layer.min;

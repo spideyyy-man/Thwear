@@ -40,6 +40,7 @@ import StudioScreen from '../../app/studio';
 configure({ asyncUtilTimeout: 15000 });
 
 const mockPush = jest.fn();
+const mockDismissTo = jest.fn();
 let mockParams: Record<string, string> = {};
 let mockDb: Awaited<ReturnType<typeof makeDb>>;
 
@@ -65,6 +66,8 @@ jest.mock('../../src/features/backup/crypto', () => ({
   encryptingWriter: jest.fn(),
   decryptingReader: jest.fn(),
 }));
+// Asks Android for a photo taken before the app was closed; there is never one here.
+jest.mock('../../src/services/recovered-photos', () => ({ recoverPhotos: async () => 0 }));
 // The 3D view is a web view; what the screen hands it is the thing to check.
 const mockMannequin = jest.fn();
 jest.mock('../../src/components/Mannequin3D', () => ({
@@ -78,7 +81,7 @@ jest.mock('../../src/components/OutfitPicture', () => ({ __esModule: true, defau
 jest.mock('expo-router', () => {
   const { useEffect } = jest.requireActual('react');
   return {
-    useRouter: () => ({ push: mockPush, replace: jest.fn(), back: jest.fn(), setParams: jest.fn() }),
+    useRouter: () => ({ push: mockPush, dismissTo: mockDismissTo, replace: jest.fn(), back: jest.fn(), setParams: jest.fn() }),
     useLocalSearchParams: () => mockParams,
     useFocusEffect: (effect: () => void | (() => void)) => useEffect(effect, [effect]),
     useNavigation: () => ({ dispatch: jest.fn() }),
@@ -123,6 +126,7 @@ beforeEach(async () => {
   mockDb = await makeDb();
   mockParams = {};
   mockPush.mockClear();
+  mockDismissTo.mockClear();
   mockExportCsv.mockReset();
 });
 
@@ -196,6 +200,21 @@ test('closet: never-worn and long-unworn filters narrow the grid', async () => {
   expect(await screen.findByText('2 garments')).toBeTruthy();
 });
 
+test('closet: a bulk brand change can be undone, piece by piece', async () => {
+  await addGarments();
+  await mockDb.garments.setAttributes('g1', { brand: 'Old brand' });
+  const brands = async () => [(await mockDb.garments.getAttributes('g1')).brand, (await mockDb.garments.getAttributes('g2')).brand];
+  await show(<ClosetScreen />);
+  await fireEvent.press(await screen.findByText('Select'));
+  await fireEvent.press(await screen.findByText('Select all'));
+  await fireEvent.press(await screen.findByText('Set brand'));
+  await fireEvent.changeText(await screen.findByLabelText('Set brand for 2'), 'New brand');
+  await fireEvent.press(screen.getByText('Apply'));
+  await waitFor(async () => expect(await brands()).toEqual(['New brand', 'New brand']));
+  await fireEvent.press(await screen.findByText('Undo'));
+  await waitFor(async () => expect(await brands()).toEqual(['Old brand', undefined]));
+});
+
 test('search: one query finds garments and outfits and opens either', async () => {
   await addGarments();
   await mockDb.outfits.create({ id: 'o1', name: 'Rainy day', notes: 'Oxford and jeans', created_at: NOW, updated_at: NOW }, ['g1']);
@@ -236,7 +255,7 @@ test('wear history: days list newest first with notes, and opening one goes to t
   expect(screen.getByText('That is every day on record.')).toBeTruthy();
 
   await fireEvent.press(screen.getByText('Rainy day'));
-  expect(mockPush).toHaveBeenCalledWith({ pathname: '/plan', params: { date: '2026-01-02' } });
+  expect(mockDismissTo).toHaveBeenCalledWith({ pathname: '/plan', params: { date: '2026-01-02' } });
 });
 
 test('garment: shows details first, then favourite and laundry are saved', async () => {
@@ -461,6 +480,20 @@ test('packing list: clothes are added and ticked, and deleting it can be undone'
   alert.mockRestore();
 });
 
+test('packing list: ticking everything can be undone without losing what was packed', async () => {
+  await addGarments();
+  await mockDb.packing.create('trip', { name: 'Lisbon', start_date: '', end_date: '', note: '' }, NOW);
+  await mockDb.packing.add('trip', ['g1', 'g2'], NOW);
+  await mockDb.packing.setPacked('trip', 'g1', true);
+  const packed = async () => (await mockDb.packing.get('trip'))?.items.filter((i) => i.packed).map((i) => i.garment_id).sort();
+  mockParams = { id: 'trip' };
+  await show(<PackingListScreen />);
+  await fireEvent.press(await screen.findByText('Tick all'));
+  await waitFor(async () => expect(await packed()).toEqual(['g1', 'g2']));
+  await fireEvent.press(await screen.findByText('Undo'));
+  await waitFor(async () => expect(await packed()).toEqual(['g1']));
+});
+
 test('profile: both exports are offered, and the chosen one reports what it saved', async () => {
   await addGarments();
   mockExportCsv.mockResolvedValueOnce({ name: 'wardrobe-garments-2026-01-01-00-00-00.csv', rows: 2 });
@@ -523,7 +556,7 @@ test('garment: wore it today records the day, retiring keeps the record and can 
 test('declutter: keeping a piece takes it off the review list', async () => {
   await mockDb.garments.create({ id: 'old', class_id: 101, name: 'Dusty shirt', color: 'Navy', created_at: '2020-01-01T00:00:00.000Z', updated_at: NOW });
   await show(<DeclutterScreen />);
-  await fireEvent.press(await screen.findByText('Keep'));
+  await fireEvent.press(await screen.findByText('Keep for 6 months'));
   expect(await screen.findByText('Nothing to review')).toBeTruthy();
 });
 

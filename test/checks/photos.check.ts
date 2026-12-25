@@ -1,12 +1,17 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { Check } from './run';
 import { NodeSqliteDB } from '../nodeSqliteAdapter';
 import { migrate } from '../../src/db/migrations';
 import type { SQLiteDB } from '../../src/db/port';
 import { IngestionRepository } from '../../src/features/ingestion/repository';
-import { IngestionService, type ImageStore } from '../../src/features/ingestion/service';
+import { BACKUP_TABLES, createBackup, finishWipe, inspectBackup, wipeRecords, type BackupFiles } from '../../src/features/backup/backup';
+import { ZipWriter } from '../../src/features/backup/zip';
+import { IngestionService, isInside, type ImageStore } from '../../src/features/ingestion/service';
+import { dropShots, keepShots, pendingShots } from '../../src/features/ingestion/pendingShots';
+import { PreferencesRepository } from '../../src/features/preferences/repository';
 import {
   MIN_AGE_MS,
   PHOTO_COLUMNS,
@@ -41,6 +46,19 @@ function folder(start: Record<string, number | null>) {
     deleteFile: async (p) => void map.delete(p),
   };
   return { files, left: () => [...map.keys()].sort() };
+}
+
+function readerOf(parts: Uint8Array[]) {
+  const zip = Buffer.concat(parts);
+  return { size: zip.length, read: async (at: number, n: number) => new Uint8Array(zip.subarray(at, at + n)) };
+}
+
+/** What a backup of this wardrobe holds. */
+async function backedUp(db: SQLiteDB) {
+  const none: BackupFiles = { readFile: async () => null, writeFile: async () => {}, makeDir: async () => {}, deleteDir: async () => {}, deleteFile: async () => {} };
+  const parts: Uint8Array[] = [];
+  await createBackup(db, none, { write: async (b) => void parts.push(b.slice()) }, { appVersion: '1', exportedAt: new Date(NOW).toISOString() });
+  return inspectBackup(readerOf(parts));
 }
 
 export default async function (check: Check) {
@@ -159,6 +177,137 @@ export default async function (check: Check) {
     assert.deepEqual(await sizes('SELECT width, height FROM image_metadata'), ['1500x2000', '800x600']);
     const again = await service.importBatch(pick);
     assert.deepEqual([again.imported, again.duplicates], [0, 2]);
+  });
+
+  await check('import: only the app\'s own temporary copies count as its own', () => {
+    const cache = 'file:///data/user/0/app/cache/Camera/';
+    assert.equal(isInside(cache + 'a.jpg', cache), true);
+    for (const uri of ['file:///data/user/0/app/files/wardrobe/originals/a.jpg', 'content://media/1', cache + '../../files/a.jpg', cache + '%2E%2e/a.jpg', cache + '..%2Fa.jpg', 'file:///data/user/0/app/cache/CameraX/a.jpg']) {
+      assert.equal(isInside(uri, cache), false, uri);
+    }
+    // The browser preview has no cache folder.
+    assert.equal(isInside('Camera/a.jpg', 'Camera/'), false);
+  });
+
+  await check('import: the picked copy goes after its record is saved, and stays while a retry needs it', async () => {
+    const db = await wardrobe();
+    const discarded: string[] = [];
+    const service = new IngestionService(db, {
+      hashFile: async (uri) => uri,
+      images: {
+        ensureDirs: async () => {},
+        saveOriginal: async (uri, id) => {
+          if (uri === 'bad') throw new Error('disk full');
+          return { path: `${ORIGINALS}${id}.jpg`, bytes: 1 };
+        },
+        deleteFile: async () => {},
+        discardSource: async (uri) => {
+          assert.ok(await new IngestionRepository(db).existsByHash(uri), uri);
+          discarded.push(uri);
+        },
+      },
+    });
+    const pick = ['a', 'bad', 'b'].map((uri) => ({ uri, source: 'camera' as const }));
+    assert.equal((await service.importBatch(pick)).failed, 1);
+    assert.deepEqual(discarded, ['a', 'b']);
+    await service.importBatch([pick[0]!]);
+    assert.deepEqual(discarded, ['a', 'b', 'a']);
+  });
+
+  await check('camera: accepted shots are remembered until imported or thrown away, and stay out of backups', async () => {
+    const db = await wardrobe();
+    const shot = (uri: string) => ({ uri, width: 1, height: 2, source: 'camera' as const });
+    await Promise.all([keepShots(db, [shot('a')]), keepShots(db, [shot('b'), shot('a')]), keepShots(db, [shot('c')])]);
+    assert.deepEqual(await pendingShots(db), [shot('a'), shot('b'), shot('c')]);
+    await dropShots(db, ['b', 'unknown']);
+    assert.deepEqual((await pendingShots(db)).map((p) => p.uri), ['a', 'c']);
+    assert.deepEqual((await backedUp(db)).data.preferences, []);
+    await new PreferencesRepository(db).set('pending_shots', '{broken');
+    assert.deepEqual(await pendingShots(db), []);
+    // A failed read must not look like an empty list, or the next shot would overwrite it.
+    db.getFirstAsync = async () => {
+      throw new Error('disk I/O error');
+    };
+    await assert.rejects(keepShots(db, [shot('d')]));
+  });
+
+  await check('delete all: cut short at any point, the next start finishes it and never takes a photo in use', async () => {
+    let wiped = 0;
+    const images = { deleteAll: async () => void wiped++ };
+    const failing = { deleteAll: async () => Promise.reject(new Error('busy')) };
+    const db = await wardrobe();
+    await garment(db, 'g', ORIGINALS + 'a.jpg');
+    await finishWipe(db, images);
+    assert.equal(wiped, 0, 'nothing was asked to go');
+
+    await wipeRecords(db);
+    await assert.rejects(finishWipe(db, failing));
+    await finishWipe(db, images);
+    await finishWipe(db, images);
+    assert.equal(wiped, 1);
+
+    // The files could not be deleted and the user went on: new clothes, or a shot still to import.
+    await wipeRecords(db);
+    await garment(db, 'new', ORIGINALS + 'b.jpg');
+    assert.deepEqual((await backedUp(db)).data.preferences, []);
+    await finishWipe(db, images);
+    assert.equal(wiped, 1);
+    await wipeRecords(db);
+    await keepShots(db, [{ uri: 'shot', width: null, height: null, source: 'camera' }]);
+    await finishWipe(db, images);
+    assert.equal(wiped, 1);
+
+    // If the wipe itself fails, everything is as it was.
+    await garment(db, 'kept', ORIGINALS + 'c.jpg');
+    const run = db.runAsync.bind(db);
+    db.runAsync = async (sql, params) => (sql.includes('INTO preferences') ? Promise.reject(new Error('disk full')) : run(sql, params));
+    await assert.rejects(wipeRecords(db), /disk full/);
+    db.runAsync = run;
+    await finishWipe(db, images);
+    assert.equal(wiped, 1);
+    assert.ok(await db.getFirstAsync("SELECT 1 AS x FROM garments WHERE id = 'kept'"));
+  });
+
+  await check('delete all: deleted text cannot be read from the database file any more', async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'thwear-wipe-'));
+    const file = path.join(dir, 'w.db');
+    const db = new NodeSqliteDB(file);
+    try {
+      await db.execAsync('PRAGMA journal_mode = WAL');
+      await migrate(db);
+      await garment(db, 'very private words', null);
+      const found = () => [file, file + '-wal'].some((f) => readFileSync(f).includes('very private words'));
+      await wipeRecords(db);
+      assert.equal(found(), true);
+      await finishWipe(db, { deleteAll: async () => {} });
+      assert.equal(found(), false);
+    } finally {
+      db.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  await check('backup: a changed file with no readable date or a record without an id is refused', async () => {
+    const db = await wardrobe();
+    await garment(db, 'g', null);
+    const good = await backedUp(db);
+    const reopen = async (manifest: object, data: object) => {
+      const parts: Uint8Array[] = [];
+      const zip = new ZipWriter({ write: async (b) => void parts.push(b.slice()) });
+      for (const [name, value] of [['data.json', data], ['manifest.json', manifest]] as const) await zip.add(name, new TextEncoder().encode(JSON.stringify(value)));
+      await zip.finish();
+      return inspectBackup(readerOf(parts));
+    };
+    await reopen(good.manifest, good.data);
+    for (const exportedAt of [undefined, 5, 'yesterday-ish', null]) await assert.rejects(reopen({ ...good.manifest, exportedAt }, good.data), /date/);
+    for (const id of [null, 7, '']) await assert.rejects(reopen(good.manifest, { ...good.data, garments: [{ ...good.data.garments[0], id }] }), /no id/);
+    // The rule covers exactly the tables that have an id.
+    for (const t of BACKUP_TABLES) {
+      const hasId = (await db.getAllAsync<{ name: string }>(`PRAGMA table_info(${t})`)).some((c) => c.name === 'id');
+      const manifest = { ...good.manifest, counts: { ...good.manifest.counts, [t]: 1 } };
+      const attempt = reopen(manifest, { ...good.data, [t]: [{}] });
+      await (hasId ? assert.rejects(attempt, /no id/, t) : attempt);
+    }
   });
 
   await check('delete all: it empties the folders the installed camera, picker and editor write to', () => {

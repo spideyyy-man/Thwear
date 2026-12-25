@@ -15,7 +15,7 @@ import { backupStatus } from '../../src/features/backup/reminder';
 import { PasswordModal } from '../../src/components/PasswordModal';
 import { useUndo } from '../../src/components/Undo';
 import { AUTO_LAUNDRY } from '../../src/features/garments/laundry';
-import { clearUserData } from '../../src/features/backup/backup';
+import { finishWipe, wipeRecords } from '../../src/features/backup/backup';
 import { clearCapturedPhotos } from '../../src/features/ingestion/cameraBuffer';
 import { ImageService } from '../../src/services/images';
 
@@ -143,8 +143,9 @@ export default function ProfileScreen() {
       undo.flush();
       await blocking('Restoring your backup', async () => {
         const manifest = await replaceWithBackup(db, file, password);
-        await prefs.set('last_backup_at', manifest.exportedAt);
-        applyAppearance(await prefs.get('appearance'));
+        // The data is swapped by now: a failure here must not say that nothing was changed.
+        await prefs.set('last_backup_at', manifest.exportedAt).catch(() => {});
+        applyAppearance(await prefs.get('appearance').catch(() => null));
       });
       Alert.alert('Restored', 'Your wardrobe was restored from the backup.');
     }, 'Restore failed — your data was not changed');
@@ -201,11 +202,11 @@ export default function ProfileScreen() {
         void run(async () => {
           undo.flush();
           await blocking('Deleting everything', async () => {
-            await db.withTransactionAsync(() => clearUserData(db));
+            await wipeRecords(db);
             applyAppearance(null);
             // Shots waiting to be imported point at files that go next.
             clearCapturedPhotos();
-            await ImageService.deleteAll();
+            await finishWipe(db, ImageService);
           });
         }, 'Could not delete'),
       ),

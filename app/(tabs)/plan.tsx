@@ -14,7 +14,7 @@ import { numeric, radius, spacing, useTheme } from '../../src/theme';
 import { addDays, addMonths, formatDay, formatMonth, fromDateKey, monthOf, toDateKey, weekOf } from '../../src/features/planner/dates';
 import type { Garment } from '../../src/features/garments/types';
 import { nowIso } from '../../src/services/ids';
-import { launderWorn } from '../../src/features/garments/laundry';
+import { recordWear } from '../../src/features/planner/record';
 
 export default function PlanScreen() {
   const t = useTheme();
@@ -128,11 +128,8 @@ export default function PlanScreen() {
     }
   }
 
-  /** Record a wear, then apply the auto-laundry preference to it. */
-  async function wore(record: () => Promise<unknown>) {
-    await record();
-    await launderWorn({ prefs, planner, garments }, day, today, nowIso());
-  }
+  /** Change what the day records, then apply the auto-laundry preference to it. */
+  const wore = (record: () => Promise<unknown>) => recordWear({ prefs, planner, garments }, day, today, nowIso(), record);
 
   const copyLastWeek = () =>
     void change(async () => {
@@ -261,12 +258,12 @@ export default function PlanScreen() {
               <AppText variant="body" color={plan ? t.text : t.muted}>{plan?.outfit_name ?? 'Nothing planned'}</AppText>
               {/* Worn as planned: the same clothes are shown once, under Worn. */}
               {wear && wear.outfit_id === plan?.outfit_id ? null : <OutfitComposition garments={plannedClothes} />}
-              <View style={{ flexDirection: 'row', gap: spacing.sm }}>
-                <Button title={plan ? 'Change' : 'Choose outfit'} variant={plan || wear || shown < today ? 'secondary' : 'primary'} disabled={locked} onPress={() => setChoosing('plan')} style={{ flex: 1 }} />
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm }}>
+                <Button title={plan ? 'Change' : 'Choose outfit'} variant={plan || wear || shown < today ? 'secondary' : 'primary'} disabled={locked} onPress={() => setChoosing('plan')} style={{ flexGrow: 1 }} />
                 {plan ? (
                   <>
-                    <Button title="View" variant="secondary" onPress={() => router.push(`/outfit/${plan.outfit_id}`)} style={{ flex: 1 }} />
-                    <Button title="Remove" variant="ghost" disabled={locked} onPress={() => void change(() => planner.clearPlan(day))} style={{ flex: 1 }} />
+                    <Button title="View" variant="secondary" onPress={() => router.push(`/outfit/${plan.outfit_id}`)} style={{ flexGrow: 1 }} />
+                    <Button title="Remove" variant="ghost" disabled={locked} onPress={() => void change(() => planner.clearPlan(day))} style={{ flexGrow: 1 }} />
                   </>
                 ) : null}
               </View>
@@ -284,13 +281,13 @@ export default function PlanScreen() {
                   <TextField label="Wear note" value={note ?? wear.note ?? ''} onChangeText={setNote} placeholder="Add a note (optional)" multiline />
                   {noteDirty ? <Button title="Save note" disabled={locked} onPress={() => void changeWear(() => planner.setNote(day, note))} /> : null}
                   <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm }}>
-                    {past ? <Button title="Wore something else" variant="secondary" disabled={locked} onPress={recordWorn} style={{ flex: 1 }} /> : null}
+                    {past ? <Button title="Wore something else" variant="secondary" disabled={locked} onPress={recordWorn} style={{ flexGrow: 1 }} /> : null}
                     <Button
                       title="Not worn"
                       variant="ghost"
                       disabled={locked}
-                      onPress={() => confirmDestructive('Remove wear record', `Remove the record for ${formatDay(day)}?`, 'Remove', () => void changeWear(() => planner.unmarkWorn(day)))}
-                      style={{ flex: 1 }}
+                      onPress={() => confirmDestructive('Remove wear record', `Remove the record for ${formatDay(day)}?`, 'Remove', () => void changeWear(() => wore(() => planner.unmarkWorn(day))))}
+                      style={{ flexGrow: 1 }}
                     />
                   </View>
                   {past && hasOutfits ? <Button title="Or log individual clothes" variant="ghost" disabled={locked} onPress={openAdHoc} /> : null}
@@ -311,8 +308,8 @@ export default function PlanScreen() {
 
           {hasOutfits ? (
             <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm }}>
-              <Button title="Copy last week" variant="ghost" disabled={locked} onPress={copyLastWeek} style={{ flex: 1 }} />
-              {data.plans.length > 0 ? <Button title="Clear week" variant="ghost" disabled={locked} onPress={clearWeek} style={{ flex: 1 }} /> : null}
+              <Button title="Copy last week" variant="ghost" disabled={locked} onPress={copyLastWeek} style={{ flexGrow: 1 }} />
+              {data.plans.length > 0 ? <Button title="Clear week" variant="ghost" disabled={locked} onPress={clearWeek} style={{ flexGrow: 1 }} /> : null}
             </View>
           ) : null}
         </View>

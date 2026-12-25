@@ -15,7 +15,7 @@ export const errorText = (e: unknown) => {
 };
 
 /** Re-runs `fetcher` on focus and when it changes. `fetcher` must be wrapped in useCallback. */
-export function useLoad<T>(fetcher: () => Promise<T>, { onResume = true } = {}) {
+export function useLoad<T>(fetcher: () => Promise<T>) {
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState<string | null>(null);
   // Only the newest request may write state, so a slow older query cannot overwrite a newer one.
@@ -40,13 +40,13 @@ export function useLoad<T>(fetcher: () => Promise<T>, { onResume = true } = {}) 
       reload();
       listeners.add(reload);
       // Coming back to the app may mean a new day, or changes made elsewhere.
-      const resumed = onResume ? AppState?.addEventListener('change', (s) => s === 'active' && reload()) : undefined;
+      const resumed = AppState?.addEventListener('change', (s) => s === 'active' && reload());
       return () => {
         resumed?.remove();
         listeners.delete(reload);
         latest.current++;
       };
-    }, [reload, onResume]),
+    }, [reload]),
   );
 
   return { data, error, reload };

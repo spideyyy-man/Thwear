@@ -20,23 +20,30 @@ const PICTURES: Record<SampleKey, number> = {
   'sneakers-white': require('../../../assets/sample/sneakers-white.png'),
 };
 
+/** Where the app's own copy of a picture is on this phone. */
+async function bundled(key: SampleKey): Promise<string> {
+  const asset = Asset.fromModule(PICTURES[key]);
+  await asset.downloadAsync();
+  return asset.localUri ?? asset.uri;
+}
+
 export const loadSample = (repos: SampleRepos) =>
   addSample(
     repos,
     async (key, id) => {
-      const asset = Asset.fromModule(PICTURES[key]);
       // The browser preview has no file system: point at the bundled picture itself.
-      if (Platform.OS === 'web') return { path: asset.uri, bytes: null };
-      await asset.downloadAsync();
+      if (Platform.OS === 'web') return { path: Asset.fromModule(PICTURES[key]).uri, bytes: null };
       await ImageService.ensureDirs();
       // A name of its own each time: an earlier delete may still be clearing the old file.
-      return ImageService.saveOriginal(asset.localUri ?? asset.uri, `${id}-${Date.now()}`);
+      return ImageService.saveOriginal(await bundled(key), `${id}-${Date.now()}`);
     },
     toDateKey(new Date()),
   );
 
 /** Resolves true when some pieces stayed because the user changed or uses them. */
 export async function clearSample(repos: SampleRepos): Promise<boolean> {
-  for (const path of await removeSample(repos)) await ImageService.deleteFile(path);
+  // Unsure means it stays: the user may have given the piece a photo of their own.
+  const isPicture = (key: SampleKey, path: string) => bundled(key).then((own) => ImageService.sameFile(path, own)).catch(() => false);
+  for (const path of await removeSample(repos, isPicture)) await ImageService.deleteFile(path);
   return hasSample(repos.db);
 }

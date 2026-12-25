@@ -212,6 +212,30 @@ export default async function (check: Check) {
     const first = look(two).look!;
     assert.deepEqual([first.key, first.only], ['tee|jeans', false]);
     assert.equal(look(two, { seen: [first.key] }).look!.key, 'worn|jeans');
+    // Two looks among sixty tees that go with neither dhoti: chance alone misses one of them.
+    const few = [...Array.from({ length: 60 }, (_, i) => item(`tee${i}`, 't_shirt')), item('kurta', 'kurta'), item('d1', 'dhoti'), item('d2', 'dhoti')];
+    for (let seed = 1; seed <= 20; seed++) assert.equal(look(few, { random: rolls(seed) }).look!.only, false);
+  });
+
+  await check('suggest: once every look was shown they come round in the same order', () => {
+    const closet = [...['a', 'b', 'c', 'd'].map((id) => item(id, 't_shirt')), ...['x', 'y', 'z'].map((id) => item(id, 'jeans', 'Blue'))];
+    const seen: string[] = [];
+    for (let i = 0; i < 36; i++) seen.push(look(closet, { seen, random: rolls(i + 1) }).look!.key);
+    assert.equal(new Set(seen.slice(0, 12)).size, 12);
+    assert.deepEqual([seen.slice(12, 24), seen.slice(24)], [seen.slice(0, 12), seen.slice(0, 12)]);
+  });
+
+  await check('suggest: 700 sweaters with 700 shorts, which never go together, stay quick', () => {
+    const closet = Array.from({ length: 1400 }, (_, i) => item('g' + i, i % 2 ? 'sweater_pullover' : 'shorts'));
+    const ms = Math.min(
+      ...[1, 2, 3].map((seed) => {
+        const start = performance.now();
+        assert.ok(look(closet, { random: rolls(seed) }).look);
+        return performance.now() - start;
+      }),
+    );
+    console.log(`      suggest from 700 sweaters and 700 shorts: ${ms.toFixed(0)} ms`);
+    assert.ok(ms < 400, `took ${ms.toFixed(0)} ms`);
   });
 
   await check('suggest: 500 garments answer within 200 ms, with a heavy block list too', () => {

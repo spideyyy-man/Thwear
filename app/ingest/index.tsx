@@ -1,5 +1,5 @@
-import React, { useCallback, useRef, useState } from 'react';
-import { AccessibilityInfo, Alert, Pressable, ScrollView, View } from 'react-native';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { AccessibilityInfo, Alert, AppState, Pressable, ScrollView, View } from 'react-native';
 import { Image } from 'expo-image';
 import * as ImagePicker from 'expo-image-picker';
 import { Ionicons } from '@expo/vector-icons';
@@ -13,6 +13,7 @@ import { numeric, radius, spacing, useTheme } from '../../src/theme';
 import type { ImportItem, ImportSummary } from '../../src/features/ingestion/service';
 import type { IngestionSource } from '../../src/features/ingestion/types';
 import { drainCapturedPhotos } from '../../src/features/ingestion/cameraBuffer';
+import { dropShots } from '../../src/features/ingestion/pendingShots';
 import { recoverPhotos } from '../../src/services/recovered-photos';
 
 interface Picked {
@@ -25,7 +26,7 @@ interface Picked {
 export default function IngestScreen() {
   const t = useTheme();
   const router = useRouter();
-  const { ingestionService, prefs } = useDb();
+  const { db, ingestionService, prefs } = useDb();
   const [picked, setPicked] = useState<Picked[]>([]);
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState({ done: 0, total: 0 });
@@ -38,6 +39,22 @@ export default function IngestScreen() {
   const hasFailures = Object.keys(errors).length > 0;
   // Chosen but not yet imported photos would be lost by leaving.
   useUnsavedGuard(picked.length > 0);
+
+  const forget = useCallback(
+    (uris: string[]) => {
+      dropShots(db, uris).catch((e) => console.warn('Could not update the list of unfinished photos', e));
+    },
+    [db],
+  );
+  const unfinished = useRef(picked);
+  unfinished.current = picked;
+  useEffect(
+    () => () => {
+      // Left by choice, after "Discard changes?". Android closing the app must not count as that.
+      if (AppState.currentState === 'active') forget(unfinished.current.map((p) => p.uri));
+    },
+    [forget],
+  );
 
   const takeCaptured = useCallback(() => {
     const captured = drainCapturedPhotos();
@@ -54,7 +71,7 @@ export default function IngestScreen() {
     useCallback(() => {
       let active = true;
       takeCaptured();
-      void recoverPhotos().then((count) => {
+      void recoverPhotos(db).then((count) => {
         // If the screen has gone, the photos stay queued for the next visit.
         if (!active || count === 0) return;
         takeCaptured();
@@ -63,7 +80,7 @@ export default function IngestScreen() {
       return () => {
         active = false;
       };
-    }, [takeCaptured]),
+    }, [db, takeCaptured]),
   );
 
   function addFromCamera() {
@@ -103,6 +120,7 @@ export default function IngestScreen() {
 
   function removeAt(uri: string) {
     setPicked((prev) => prev.filter((p) => p.uri !== uri));
+    forget([uri]);
     setErrors((prev) => {
       if (!(uri in prev)) return prev;
       const next = { ...prev };
@@ -137,6 +155,7 @@ export default function IngestScreen() {
       }
       setErrors(nextErrors);
       const tried = new Set(items.map((i) => i.uri));
+      forget([...tried].filter((uri) => nextErrors[uri] === undefined));
       setPicked((prev) => prev.filter((p) => nextErrors[p.uri] !== undefined || !tried.has(p.uri)));
     } catch (e) {
       // A throw here means the whole batch could not run (not a per-photo failure); keep the

@@ -42,6 +42,8 @@ function record(fields: [2 | 4, number][]): Uint8Array {
   return out;
 }
 
+export const MAX_ZIP_BYTES = 0xffffffff;
+
 export class ZipWriter {
   private entries: ZipEntry[] = [];
   private offset = 0;
@@ -50,7 +52,7 @@ export class ZipWriter {
   private async emit(bytes: Uint8Array): Promise<void> {
     await this.out.write(bytes);
     this.offset += bytes.length;
-    if (this.offset > 0xffffffff) throw new Error('Backup is larger than 4 GB.');
+    if (this.offset > MAX_ZIP_BYTES) throw new Error('Backup is larger than 4 GB.');
   }
 
   async add(name: string, data: Uint8Array): Promise<void> {

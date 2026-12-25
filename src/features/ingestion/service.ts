@@ -40,6 +40,13 @@ export interface ImageStore {
   /** Width and height are given when the stored copy was scaled down from the picked photo. */
   saveOriginal(uri: string, id: string): Promise<{ path: string; bytes: number | null; width?: number; height?: number }>;
   deleteFile(path: string): Promise<void>;
+  /** Removes the picked file if it is only the app's own temporary copy. Must not throw. */
+  discardSource?(uri: string): Promise<void>;
+}
+
+/** Whether a file: address is below a folder. False for anything that could point elsewhere. */
+export function isInside(uri: string, folder: string): boolean {
+  return folder.startsWith('file:///') && uri.startsWith(folder) && !/\.\.|%2e|%2f|%5c|\\/i.test(uri.slice(folder.length));
 }
 
 /**
@@ -152,6 +159,9 @@ export class IngestionService {
       }
       onProgress?.(i + 1, items.length);
     }
+    // Every photo here is saved now, except those that failed: they are read again on a retry.
+    const failed = new Set(summary.results.filter((r) => r.outcome === 'failed').map((r) => r.uri));
+    for (const { uri } of summary.results) if (!failed.has(uri)) await this.images.discardSource?.(uri);
     return summary;
   }
 }

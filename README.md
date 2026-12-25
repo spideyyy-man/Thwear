@@ -1,24 +1,27 @@
-# thwear — V1 Mobile App
+# thwear
 
-A local-first, Android-first personal wardrobe manager. React Native 0.88 + **Expo SDK 58** + TypeScript (strict) + Expo Router + SQLite. Built inside the existing research monorepo at `apps/mobile/`; all research/taxonomy/dataset work under `research/` is untouched.
+A local-first, Android-first personal wardrobe manager. React Native 0.88 + **Expo SDK 58** + TypeScript (strict) + Expo Router + SQLite.
 
 > **Manual-first:** the app needs no model, AI service or network. Progress is tracked in `docs/IMPLEMENTATION_ROADMAP.md`.
 
-## Requirements
+## Install on a phone
+Download the APK from [Releases](https://github.com/spideyyy-man/Thwear/releases). It needs a 64-bit ARM phone with
+Android 7 or newer. Updating: back up in Profile, then install over the old version. Do not uninstall first; that
+erases your wardrobe. APKs so far are test builds signed with the public debug key.
+
+## Requirements (development)
 - **Node ≥ 22.13.0** (required by Expo SDK 58 / React Native 0.88). Node 24 LTS is fine. On an older Node (e.g. 22.12) the Expo CLI prints "outdated and unsupported" and some commands fail.
 - An Android device/emulator with **Expo Go for SDK 58** (quickest) or a dev build. Camera + gallery require a real device or an emulator with camera support.
 - On Windows, enable long paths before installing (`git config --system core.longpaths true` and the registry `LongPathsEnabled`), or install from a short directory — some deeply-nested native prebuild files exceed the 260-char path limit otherwise.
 
-## Install & run
+## Run from source
 ```bash
-cd apps/mobile
-npx expo install        # installs & reconciles Expo SDK 58 dependency versions
+npm ci
 npx expo start          # press "a" for Android, or scan the QR with Expo Go
 # or: npm run android
 ```
-If `expo` isn't found, `npm i` first, then `npx expo install`.
 
-## Tests (run here, no device needed)
+## Tests (no device needed)
 ```bash
 # Data layer, planner, insights, backup and scale against real SQLite
 npm test
@@ -37,8 +40,7 @@ src/features/   SQL repositories and pure logic, one folder per feature
 src/components/ shared UI
 src/db/         database port, device adapter, migrations
 src/services/   photo files, hashing, ids
-src/taxonomy/   the 66 garment classes (derived from research/phase3-taxonomy-spec)
-src/theme/      colour, type and spacing tokens
+src/taxonomy/   the 66 garment classessrc/theme/      colour, type and spacing tokens
 test/           data and feature checks (real SQLite), screen tests
 ```
 

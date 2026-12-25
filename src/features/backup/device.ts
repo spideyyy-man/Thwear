@@ -7,7 +7,7 @@ import { ImageService } from '../../services/images';
 import { copyFileInChunks } from '../../services/files';
 import { createBackup, inspectBackup, mergeBackup, restoreBackup, type BackupFiles, type Manifest } from './backup';
 import { decryptingReader, encryptingWriter, isEncrypted } from './crypto';
-import type { ByteReader } from './zip';
+import { MAX_ZIP_BYTES, type ByteReader } from './zip';
 
 const RESTORE_COPY = 'restore.bin';
 const BACKUP_PREFIX = 'wardrobe-backup-';
@@ -58,7 +58,9 @@ export async function exportBackup(
 ): Promise<{ name: string; manifest: Manifest } | null> {
   // The archive is built on the phone first, and photos hardly compress: refuse before a long wait.
   const photos = new Directory(ImageService.root);
-  if (Paths.availableDiskSpace < (photos.exists ? (photos.size ?? 0) : 0) + 10 * 1024 * 1024) throw new Error('No space left on device');
+  const size = photos.exists ? (photos.size ?? 0) : 0;
+  if (size > MAX_ZIP_BYTES) throw new Error('Your photos take up more than 4 GB, which is too much for one backup.');
+  if (Paths.availableDiskSpace < size + 10 * 1024 * 1024) throw new Error('No space left on device');
   let folder: Directory;
   try {
     folder = await Directory.pickDirectoryAsync();

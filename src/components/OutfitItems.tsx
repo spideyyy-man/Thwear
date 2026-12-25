@@ -46,23 +46,26 @@ export function OutfitItems({
       {garments.map((g, i) => (
         <View key={g.id}>
           {i > 0 ? <Rule /> : null}
-          <View style={{ flexDirection: 'row', gap: spacing.sm, alignItems: 'center', paddingVertical: spacing.sm, paddingLeft: spacing.sm, paddingRight: spacing.xs }}>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, alignItems: 'center', paddingVertical: spacing.sm, paddingLeft: spacing.sm, paddingRight: spacing.xs }}>
             <GarmentThumb uri={g.image_path} fit="contain" style={{ width: 45, aspectRatio: 3 / 4 }} iconSize={18} />
             <Pressable
               accessibilityRole={onOpen ? 'button' : undefined}
               disabled={!onOpen}
-              style={{ flex: 1, gap: 1, minHeight: 48, justifyContent: 'center' }}
+              style={{ flexGrow: 1, flexShrink: 1, flexBasis: 140, gap: 1, minHeight: 48, justifyContent: 'center' }}
               onPress={onOpen ? () => onOpen(g.id) : undefined}
             >
-              <AppText variant="body" numberOfLines={1}>{garmentLabel(g)}</AppText>
+              <AppText variant="body" numberOfLines={2}>{garmentLabel(g)}</AppText>
               <AppText variant="caption" color={t.muted} numberOfLines={1}>
                 {g.class_id ? prettyName(classById(g.class_id)?.name ?? 'unknown') : 'Uncategorised'}
                 {g.retired_at ? ` · ${(g.retired_reason ?? 'Retired').toLowerCase()}` : g.available ? '' : ' · unavailable'}
               </AppText>
             </Pressable>
-            {control('chevron-up', `Move ${garmentLabel(g)} up`, () => move(i, -1), i === 0)}
-            {control('chevron-down', `Move ${garmentLabel(g)} down`, () => move(i, 1), i === garments.length - 1)}
-            {control('close', `Remove ${garmentLabel(g)}`, () => onRemove(g.id))}
+            {/* One group, so on a narrow phone the three move to their own line together. */}
+            <View style={{ flexDirection: 'row', marginLeft: 'auto' }}>
+              {control('chevron-up', `Move ${garmentLabel(g)} up`, () => move(i, -1), i === 0)}
+              {control('chevron-down', `Move ${garmentLabel(g)} down`, () => move(i, 1), i === garments.length - 1)}
+              {control('close', `Remove ${garmentLabel(g)}`, () => onRemove(g.id))}
+            </View>
           </View>
         </View>
       ))}

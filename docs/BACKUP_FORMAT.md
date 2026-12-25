@@ -11,8 +11,9 @@ password the same bytes are encrypted and the name ends `.zip.enc` (see below).
 
 Tables, in insert order: `ingestion_records`, `garments`, `garment_attributes`, `image_metadata`,
 `outfits`, `outfit_garments`, `outfit_plans`, `wear_log`, `wear_log_garments`, `collections`,
-`collection_outfits` (both since schema 8; older backups lack them), `preferences`, `wishlist` (since schema 14),
-`blocked_pairs` (since schema 15).
+`collection_outfits` (both since schema 8; older backups lack them), `packing_lists`, `packing_list_items` (both
+since schema 13), `wishlist` (since schema 14), `blocked_pairs` (since schema 15), `preferences` (without
+`wipe_pending` and `pending_shots`, which are about files on one phone).
 Taxonomy tables are seeded by the app and are not included. There are no credentials in the app.
 
 Photo path columns hold the asset name (`assets/3.jpg`), or `missing/<n>` for a photo that was already
@@ -25,7 +26,7 @@ gone from the device at export time.
 ## Restore
 
 1. Validate first, changing nothing: archive structure, `app`, `format`, `schemaVersion` not newer than
-   the app, row counts, scalar values only, every referenced photo present with a matching CRC-32.
+   the app, a readable `exportedAt`, row counts, scalar values only, a text `id` in every table that has one, every referenced photo present with a matching CRC-32.
 2. Show the contents and let the user choose **Add** or **Replace** (Replace asks again).
 3. Write photos to a new `wardrobe/restored-<time>/` folder.
 4. Swap the database contents in one transaction.

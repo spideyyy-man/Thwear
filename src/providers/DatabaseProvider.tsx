@@ -13,6 +13,7 @@ import { PlannerRepository } from '../features/planner/repository';
 import { CollectionRepository } from '../features/collections/repository';
 import { PackingRepository } from '../features/packing/repository';
 import { WishlistRepository } from '../features/wishlist/repository';
+import { finishWipe } from '../features/backup/backup';
 import { rebaseImagePaths, unusedRestoreDirs } from '../features/backup/paths';
 import { PreferencesRepository } from '../features/preferences/repository';
 import { AppText, Button, LoadingView } from '../components/ui';
@@ -47,6 +48,11 @@ export function DatabaseProvider({ children }: { children: React.ReactNode }) {
         await rebaseImagePaths(db, ImageService.root);
         applyAppearance(await new PreferencesRepository(db).get('appearance'));
         // Housekeeping only: a failure here must not stop the wardrobe opening.
+        try {
+          await finishWipe(db, ImageService);
+        } catch (e) {
+          console.warn('Could not finish deleting all data', e);
+        }
         try {
           for (const dir of await unusedRestoreDirs(db, ImageService.root, await ImageService.list())) {
             await ImageService.deleteFile(dir);

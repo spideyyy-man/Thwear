@@ -1,5 +1,5 @@
 import React, { useCallback, useState } from 'react';
-import { FlatList, Modal, View } from 'react-native';
+import { FlatList, Modal, ScrollView, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useDb } from '../providers/DatabaseProvider';
@@ -42,7 +42,7 @@ export function OutfitChooser({
           {action}
         </View>
         {error ? (
-          <View style={{ padding: spacing.lg }}><LoadError message={error} onRetry={reload} /></View>
+          <ScrollView contentContainerStyle={{ padding: spacing.lg }}><LoadError message={error} onRetry={reload} /></ScrollView>
         ) : !shown ? (
           <LoadingView />
         ) : (
@@ -50,6 +50,7 @@ export function OutfitChooser({
             data={shown}
             keyExtractor={(o) => o.id}
             keyboardShouldPersistTaps="handled"
+            keyboardDismissMode="on-drag"
             initialNumToRender={6}
             windowSize={5}
             contentContainerStyle={{ padding: spacing.lg, gap: spacing.sm }}

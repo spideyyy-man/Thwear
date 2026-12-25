@@ -90,6 +90,7 @@ export function GarmentPicker({
           keyExtractor={(g) => g.id}
           numColumns={3}
           keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="on-drag"
           initialNumToRender={15}
           windowSize={5}
           columnWrapperStyle={{ gap: spacing.sm }}

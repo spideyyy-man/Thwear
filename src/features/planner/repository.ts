@@ -154,21 +154,25 @@ export class PlannerRepository {
    * above this only ever adds, so it needs no conflict prompt.
    */
   async addToDay(date: string, garmentId: string, createdAt: string): Promise<void> {
-    const day = await this.db.getFirstAsync<{ id: string; outfit_id: string | null }>(
-      'SELECT id, outfit_id FROM wear_log WHERE date = ?',
+    const day = await this.db.getFirstAsync<{ id: string; outfit_id: string | null; outfit_name: string }>(
+      'SELECT id, outfit_id, outfit_name FROM wear_log WHERE date = ?',
       [date],
     );
     if (!day) return this.markWornGarments(date, [garmentId], null, createdAt);
-    await this.db.withTransactionAsync(async () => {
-      await this.db.runAsync('INSERT OR IGNORE INTO wear_log_garments (wear_id, garment_id) VALUES (?, ?)', [day.id, garmentId]);
-      // A day logged as loose clothes is named after them, so the name has to follow.
-      if (day.outfit_id !== null) return;
-      const worn = await this.db.getAllAsync<Pick<Garment, 'id' | 'name' | 'color' | 'class_id'>>(
-        `SELECT g.id, g.name, g.color, g.class_id FROM wear_log_garments w JOIN garments g ON g.id = w.garment_id
-          WHERE w.wear_id = ? ORDER BY w.rowid`,
-        [day.id],
+    const nameOfClothes = async () =>
+      adHocWearName(
+        await this.db.getAllAsync<Pick<Garment, 'name' | 'color' | 'class_id'>>(
+          `SELECT g.name, g.color, g.class_id FROM wear_log_garments w JOIN garments g ON g.id = w.garment_id
+            WHERE w.wear_id = ? ORDER BY w.rowid`,
+          [day.id],
+        ),
       );
-      await this.db.runAsync('UPDATE wear_log SET outfit_name = ? WHERE id = ?', [adHocWearName(worn), day.id]);
+    await this.db.withTransactionAsync(async () => {
+      // A day logged as loose clothes is named after them, so the name has to follow. Any other name is
+      // that of an outfit deleted since, and stays.
+      const follows = day.outfit_id === null && day.outfit_name === (await nameOfClothes());
+      await this.db.runAsync('INSERT OR IGNORE INTO wear_log_garments (wear_id, garment_id) VALUES (?, ?)', [day.id, garmentId]);
+      if (follows) await this.db.runAsync('UPDATE wear_log SET outfit_name = ? WHERE id = ?', [await nameOfClothes(), day.id]);
     });
   }
 

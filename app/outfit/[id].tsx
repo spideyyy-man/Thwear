@@ -2,6 +2,7 @@ import React, { useCallback, useState } from 'react';
 import { AccessibilityInfo, Alert, Share, View } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
 import { useLocalSearchParams, useRouter, type Href } from 'expo-router';
+import { serialQueue } from '../../src/db/serialize';
 import { useDb } from '../../src/providers/DatabaseProvider';
 import { ActionRow, AppText, Badge, Button, Card, Chip, EmptyState, LoadingView, Rule, Screen, SectionHeader, TextField } from '../../src/components/ui';
 import { GarmentPicker } from '../../src/components/GarmentPicker';
@@ -10,7 +11,7 @@ import { OutfitComposition } from '../../src/components/OutfitComposition';
 import { OutfitItems } from '../../src/components/OutfitItems';
 import { Pop } from '../../src/components/motion';
 import { useSharePicture } from '../../src/components/useSharePicture';
-import { launderWorn } from '../../src/features/garments/laundry';
+import { recordWear } from '../../src/features/planner/record';
 import { cameraDenied, cancelEdit, LoadError, confirmDestructive, errorText, useAction, useLoad, useUnsavedGuard } from '../../src/components/screen-helpers';
 import { numeric, radius, spacing, useTheme } from '../../src/theme';
 import { newId, nowIso } from '../../src/services/ids';
@@ -31,6 +32,7 @@ export default function OutfitDetailScreen() {
   const [form, setForm] = useState<{ name: string; notes: string; occasion: string } | null>(null);
   const [picking, setPicking] = useState(false);
   const { busy, run } = useAction();
+  const [adds] = useState(serialQueue);
   const picture = useSharePicture();
 
   const fetcher = useCallback(async () => {
@@ -80,15 +82,16 @@ export default function OutfitDetailScreen() {
 
   function toggle(gid: string) {
     if (ids.includes(gid)) remove(gid);
-    else void change(() => outfits.addGarment(id, gid, nowIso()));
+    // Queued rather than ignored while busy, so tapping several clothes quickly loses none.
+    else void adds(() => outfits.addGarment(id, gid, nowIso())).then(reload, (e) => Alert.alert('Could not add it', errorText(e)));
   }
 
   function wornToday() {
     const record = () =>
       void change(async () => {
         // Recording the same outfit again must not rebuild the day and drop pieces added with "Wore it today".
-        await planner.markWorn(today, id, todayWear?.note ?? null, nowIso(), { replace: todayWear?.outfit_id !== id });
-        await launderWorn({ prefs, planner, garments }, today, today, nowIso());
+        await recordWear({ prefs, planner, garments }, today, today, nowIso(), () =>
+          planner.markWorn(today, id, todayWear?.note ?? null, nowIso(), { replace: todayWear?.outfit_id !== id }));
         AccessibilityInfo.announceForAccessibility?.('Marked as worn today');
       });
     if (todayWear && todayWear.outfit_id !== id) {

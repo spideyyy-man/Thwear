@@ -9,11 +9,21 @@ Nothing has been run on a phone. Camera, photo files, pickers, system dialogs, t
 
 1. **The published 1.0.0 APK is signed with the public Android debug key.** Signing support is in place
    (`BUILDING_ANDROID.md`); the key's passwords must be added locally and a new APK built and released.
-   The 1.2.0 and 1.3.0 APKs in `releases/` are debug-signed too.
+   Every later APK, up to 1.4.1, is debug-signed too.
 2. Run the device checklist in `TESTING_AND_ACCEPTANCE.md`, backup and restore first. Nothing here has
    been verified on a phone, including gallery import. Gallery import asks for no storage permission. On Android 9 and
    older, the system camera asks for one.
 3. For Google Play: build an AAB, publish `PRIVACY.md` at a public URL with a contact address.
+
+## Changed in 1.4.1 (schema v15)
+
+- Leftover sample days can no longer block real days when a backup is added.
+- Undo for bulk brand, material and season, for packing ticks, and for marking laundry clean.
+- "Not worn" or replacing today's record takes the clothes back out of the wash.
+- Photos taken just before Android closed the app are offered on Home. An interrupted "Delete all data" finishes
+  at the next start.
+- Transparent pictures keep their transparency. A failed copy leaves no partial file.
+- Selected chips show a tick, buttons wrap on small screens, and dates outside this year show the year.
 
 ## Changed in 1.4.0 (schema v15)
 

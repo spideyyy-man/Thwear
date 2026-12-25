@@ -119,19 +119,19 @@ export default function OutfitsScreen() {
           ) : (
             <EmptyState
               icon="albums-outline"
-              title={archivedView ? 'No archived outfits' : filtered ? 'Nothing matches' : 'No outfits yet'}
+              title={filtered ? 'Nothing matches' : archivedView ? 'No archived outfits' : 'No outfits yet'}
               message={
-                archivedView
-                  ? 'Outfits you archive appear here, with their history kept.'
-                  : filtered
-                    ? 'No outfits match this search.'
+                filtered
+                  ? `No ${archivedView ? 'archived ' : ''}outfits match these filters.`
+                  : archivedView
+                    ? 'Outfits you archive appear here, with their history kept.'
                     : 'Combine two or more garments into an outfit you can plan and wear.'
               }
               action={
-                archivedView ? (
-                  <Button title="Show outfits" variant="secondary" onPress={() => setArchivedView(false)} />
-                ) : filtered ? (
+                filtered ? (
                   <Button title="Clear filters" variant="secondary" onPress={() => { setSearch(''); setOccasion(null); setCollectionId(null); }} />
+                ) : archivedView ? (
+                  <Button title="Show outfits" variant="secondary" onPress={() => setArchivedView(false)} />
                 ) : (
                   <Button title="Create your first outfit" onPress={() => router.push('/outfit/new')} />
                 )

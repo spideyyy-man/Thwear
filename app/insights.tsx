@@ -105,7 +105,7 @@ export default function InsightsScreen() {
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.md }}>
         <StatTile value={stats.garments} label="Garments" />
         <StatTile value={stats.streak} label="Day streak" />
-        <StatTile value={stats.daysThisMonth} label="This month" />
+        <StatTile value={stats.daysThisMonth} label="Days worn this month" />
       </View>
       {bars('Categories', categories.map((c) => ({ label: prettyName(c.parent_category ?? 'uncategorised'), n: c.n })))}
       {bars('Colours', stats.colors.map((c) => ({ label: c.color, n: c.n })))}
@@ -116,7 +116,7 @@ export default function InsightsScreen() {
       {stats.costPerWear.length > 0 ? (
         <Card style={{ paddingVertical: spacing.lg }}>
           <SectionHeader title="Cost per wear" />
-          <AppText variant="caption" color={t.muted} style={{ marginTop: spacing.xs }}>What each garment works out to for every time you have worn it.</AppText>
+          <AppText variant="caption" color={t.muted} style={{ marginTop: spacing.xs }}>What each garment works out to for every time you have worn it. Highest first.</AppText>
           <Rule style={{ marginTop: spacing.sm }} />
           {stats.costPerWear.map((g, i) => (
             <React.Fragment key={g.id}>

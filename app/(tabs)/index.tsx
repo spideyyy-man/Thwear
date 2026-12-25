@@ -1,4 +1,4 @@
-﻿import React, { useCallback } from 'react';
+﻿import React, { useCallback, useEffect } from 'react';
 import { AccessibilityInfo, Alert, Pressable, ScrollView, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter, type Href } from 'expo-router';
@@ -19,6 +19,7 @@ import { launderWorn } from '../../src/features/garments/laundry';
 import { packedLabel } from '../../src/features/packing/display';
 import { tripReminder } from '../../src/features/packing/reminder';
 import { nowIso } from '../../src/services/ids';
+import { recoverPhotos } from '../../src/services/recovered-photos';
 
 type IoniconName = React.ComponentProps<typeof Ionicons>['name'];
 
@@ -174,6 +175,23 @@ export default function HomeScreen() {
     };
   }, [db, garments, ingestion, outfits, planner, prefs, packing]);
   const { data, error, reload } = useLoad(fetcher);
+
+  // After Android closed the app the user lands here, not where the photo was taken.
+  useEffect(() => {
+    void recoverPhotos(db).then((count) => {
+      if (count === 0) return;
+      const one = count === 1;
+      Alert.alert(
+        one ? 'A photo was saved' : `${count} photos were saved`,
+        `The app closed before you could import ${one ? 'it' : 'them'}. Import ${one ? 'it' : 'them'} to keep ${one ? 'it' : 'them'}.`,
+        [
+          { text: 'Not now', style: 'cancel' },
+          { text: one ? 'See photo' : 'See photos', onPress: () => router.push('/ingest') },
+        ],
+      );
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [db]);
 
   if (error) return <Screen><LoadError message={error} onRetry={reload} /></Screen>;
   if (!data) return <LoadingView />;

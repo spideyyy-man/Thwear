@@ -42,8 +42,20 @@ const OUTFITS: [string, string, SampleKey[]][] = [
   ['cold', 'Cold morning', ['hoodie-grey', 'jeans-blue', 'jacket-black']],
 ];
 
+const OUTFIT_NAMES = OUTFITS.map(([, name]) => name);
+/** Matches a sample day in wear_log. Takes OUTFIT_NAMES. */
+const SAMPLE_DAY = `note = 'Sample' AND outfit_name IN (${OUTFIT_NAMES.map(() => '?').join(', ')})`;
+/** Its outfit and clothes were all deleted: only a name is left, which would still keep a real day of a backup out. */
+const EMPTY_DAY = 'outfit_id IS NULL AND id NOT IN (SELECT wear_id FROM wear_log_garments)';
+
+/** Any part of it: the clothes may be deleted while their outfits and days are still here. */
 export async function hasSample(db: SQLiteDB): Promise<boolean> {
-  return !!(await db.getFirstAsync("SELECT 1 AS x FROM garments WHERE id LIKE 'sample-%' LIMIT 1"));
+  return !!(await db.getFirstAsync(
+    `SELECT 1 AS x FROM garments WHERE id LIKE 'sample-%'
+     UNION ALL SELECT 1 FROM outfits WHERE id LIKE 'sample-%'
+     UNION ALL SELECT 1 FROM wear_log WHERE ${SAMPLE_DAY} AND ${EMPTY_DAY} LIMIT 1`,
+    OUTFIT_NAMES,
+  ));
 }
 
 export async function addSample(
@@ -90,19 +102,23 @@ export async function addSample(
   }
 }
 
+/** Whether the file at `path` is the picture this piece came with. */
+type IsPicture = (key: SampleKey, path: string) => Promise<boolean>;
+
 /** Still as it was added. Wearing, washing or starring a piece is trying the app, not editing it. */
-async function untouched(db: SQLiteDB, g: Garment): Promise<boolean> {
+async function untouched(db: SQLiteDB, g: Garment, isPicture: IsPicture): Promise<boolean> {
   if (g.updated_at === g.created_at) return true;
   const made = SAMPLE_GARMENTS.find(([key]) => g.id === `sample-${key}`);
   const extra = await db.getFirstAsync<{ n: number }>(
     "SELECT COUNT(*) AS n FROM garment_attributes WHERE garment_id = ? AND NOT (key = 'brand' AND value = 'Sample')",
     [g.id],
   );
+  const path = g.image_path ?? '';
   return (
     !!made && g.name === made[1] && g.class_id === made[2] && g.color === made[3] &&
     !g.notes && g.purchase_price_cents == null && !g.purchase_date && !g.retired_at && extra?.n === 0 &&
-    // A new photo is stored under a name of its own.
-    /\/sample-[^/]*$/.test(g.image_path ?? '')
+    // A new photo is stored under a name of its own, but restoring a backup renames them all.
+    (/\/sample-[^/]*$/.test(path) || (await isPicture(made[0], path)))
   );
 }
 
@@ -110,15 +126,14 @@ async function untouched(db: SQLiteDB, g: Garment): Promise<boolean> {
  * Takes the sample data out, except what the user changed or uses in their own outfits, days, plans
  * and packing lists. Returns photo files nothing uses any more, for the caller to delete.
  */
-export async function removeSample({ db, garments, outfits }: SampleRepos): Promise<string[]> {
-  const names = OUTFITS.map(([, name]) => name);
+export async function removeSample({ db, garments, outfits }: SampleRepos, isPicture: IsPicture = async () => false): Promise<string[]> {
   const ours = "created_at IN (SELECT created_at FROM outfits WHERE id LIKE 'sample-%' UNION SELECT created_at FROM garments WHERE id LIKE 'sample-%')";
   // The planner carries the note over to a day the user records again, so the note alone proves nothing.
   await db.runAsync(
-    `DELETE FROM wear_log WHERE note = 'Sample' AND outfit_name IN (${names.map(() => '?').join(', ')})
-        AND ${ours} AND (outfit_id IS NULL OR outfit_id LIKE 'sample-%')
+    `DELETE FROM wear_log WHERE ${SAMPLE_DAY}
+        AND (${ours} OR (${EMPTY_DAY})) AND (outfit_id IS NULL OR outfit_id LIKE 'sample-%')
         AND NOT EXISTS (SELECT 1 FROM wear_log_garments w WHERE w.wear_id = wear_log.id AND w.garment_id NOT LIKE 'sample-%')`,
-    names,
+    OUTFIT_NAMES,
   );
   await db.runAsync(`DELETE FROM outfit_plans WHERE outfit_id LIKE 'sample-%' AND ${ours}`);
   const orphans: (string | null)[] = [];
@@ -135,6 +150,6 @@ export async function removeSample({ db, garments, outfits }: SampleRepos): Prom
         AND id NOT IN (SELECT garment_id FROM wear_log_garments)
         AND id NOT IN (SELECT garment_id FROM packing_list_items)`,
   );
-  for (const g of unused) if (await untouched(db, g)) orphans.push((await garments.removeWithImage(g.id)).orphanImagePath);
+  for (const g of unused) if (await untouched(db, g, isPicture)) orphans.push((await garments.removeWithImage(g.id)).orphanImagePath);
   return orphans.filter((p): p is string => !!p);
 }

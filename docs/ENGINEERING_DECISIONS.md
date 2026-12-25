@@ -94,9 +94,9 @@
   thumbnail folder in the cache and handed to `expo-sharing`. The reminder is
   `tripReminder(lists, today, 14)` on Home: the nearest list with a start date within two weeks or under
   way that is not fully packed. A finished or fully packed trip is silent; an undated list never reminds.
-- **Photo copies in the cache go only with "Delete all data".** expo-camera, expo-image-picker and
+- **Photo copies in the cache go when their import is saved, or with "Delete all data".** expo-camera, expo-image-picker and
   expo-image-manipulator leave full copies in `Camera`, `ImagePicker` and `ImageManipulator`; the image
-  loader keeps smaller ones. `ImageService.deleteAll` empties them all. They are not emptied at startup,
+  loader keeps smaller ones. The import screen deletes its own copies once saved; `ImageService.deleteAll` empties the rest. They are not emptied at startup,
   because a photo taken just before Android closed the app waits there to be recovered.
 - **Paths stay absolute in the database** and are re-pointed at startup if the documents folder moves.
   Backups store relative asset names.

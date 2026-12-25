@@ -83,7 +83,7 @@ export default function WishlistScreen() {
                   You already own {w.owned.length} like this: {w.owned.slice(0, 3).map(garmentLabel).join(', ')}.
                 </AppText>
               ) : null}
-              <View style={{ flexDirection: 'row', gap: spacing.sm }}>
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm }}>
                 <Button title="I bought it" variant="secondary" onPress={() => router.push(`/garment/new?wishId=${w.id}`)} />
                 <Button title="Remove" variant="ghost" disabled={busy} onPress={() => remove(w.id, w.name)} />
               </View>

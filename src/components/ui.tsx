@@ -29,11 +29,12 @@ type IoniconName = React.ComponentProps<typeof Ionicons>['name'];
 
 export function Screen({
   children,
-  scroll = false,
   padded = true,
+  scroll = padded,
   footer,
 }: {
   children: React.ReactNode;
+  /** On unless the screen brings its own list, so large text never pushes a button out of reach. */
   scroll?: boolean;
   padded?: boolean;
   /** Actions pinned under a scrolling screen, so they never need scrolling to. */
@@ -276,10 +277,12 @@ export function ScreenHeader({
 /** Compact, fixed-height filter pill. Tinted when selected so a dense row stays calm. */
 export function Chip({
   label,
+  accessibilityLabel,
   selected = false,
   onPress,
 }: {
   label: string;
+  accessibilityLabel?: string;
   selected?: boolean;
   onPress?: () => void;
 }) {
@@ -288,6 +291,7 @@ export function Chip({
     <PressableScale
       onPress={onPress}
       accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel ?? label}
       accessibilityState={{ selected }}
       hitSlop={2}
       style={{
@@ -298,11 +302,15 @@ export function Chip({
         borderWidth: 1,
         borderColor: selected ? t.accent : t.controlBorder,
         backgroundColor: selected ? t.accentSoft : t.bgElevated,
+        flexDirection: 'row',
+        gap: spacing.xs,
         alignItems: 'center',
         justifyContent: 'center',
       }}
     >
-      <Text style={[typ.label, { color: selected ? t.accent : t.muted }]}>{label}</Text>
+      {/* The two tints are too close to tell apart without seeing the hue. */}
+      {selected ? <Ionicons name="checkmark" size={14} color={t.accent} /> : null}
+      <Text style={[typ.label, { flexShrink: 1, color: selected ? t.accent : t.muted }]}>{label}</Text>
     </PressableScale>
   );
 }
@@ -312,11 +320,11 @@ export function StatTile({ value, label }: { value: string | number; label: stri
   // Three fit across a small phone; larger text wraps to another row instead of splitting words.
   const { fontScale } = useWindowDimensions();
   return (
-    <Card style={{ flexGrow: 1, flexBasis: 0, minWidth: 84 * fontScale, paddingVertical: spacing.md, paddingHorizontal: spacing.md, gap: spacing.xxs }}>
+    <Card style={{ flexGrow: 1, flexBasis: 0, minWidth: 84 * fontScale, paddingVertical: spacing.md, paddingHorizontal: spacing.sm, gap: spacing.xxs }}>
       <AppText variant="display" style={[numeric, { fontSize: 30, lineHeight: 36 }]} numberOfLines={1} fit>
         {value}
       </AppText>
-      <AppText variant="caption" color={t.muted} numberOfLines={2}>
+      <AppText variant="caption" color={t.muted} numberOfLines={3}>
         {label}
       </AppText>
     </Card>

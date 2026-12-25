@@ -34,7 +34,7 @@ export interface Insights {
   colors: { color: string; n: number }[];
   /** What was spent, and how much of it sits unworn, per currency. Empty until prices are entered. */
   spend: CurrencySpend[];
-  /** Priced garments that have been worn, worst value (highest cost per wear) first. */
+  /** Priced garments that have been worn: by currency, most used first, then highest cost per wear first. */
   costPerWear: CostPerWear[];
   /** Owned garments worn at least once in the last 90 days. */
   wornRecently: number;
@@ -74,8 +74,11 @@ export async function loadInsights(db: SQLiteDB, limit = 5, today = toDateKey(ne
        FROM garments g WHERE g.purchase_price_cents IS NOT NULL AND g.retired_at IS NULL
       GROUP BY COALESCE(g.purchase_currency, '') ORDER BY spent DESC`,
   );
+  // Amounts in different currencies cannot be ranked against each other.
   const pricedWorn = await db.getAllAsync<WornGarment>(
-    `${PRICED_WORN} ORDER BY (CAST(g.purchase_price_cents AS REAL) / wears) DESC, g.id LIMIT ?`,
+    `${PRICED_WORN} ORDER BY (SELECT COUNT(*) FROM garments p WHERE p.purchase_price_cents IS NOT NULL AND p.retired_at IS NULL
+                                AND COALESCE(p.purchase_currency, '') = COALESCE(g.purchase_currency, '')) DESC,
+                             COALESCE(g.purchase_currency, ''), (CAST(g.purchase_price_cents AS REAL) / wears) DESC, g.id LIMIT ?`,
     [limit],
   );
   const recent = await db.getFirstAsync<{ n: number }>(

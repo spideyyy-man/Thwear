@@ -14,7 +14,7 @@ Use a real copy rather than a directory junction. Expo's bundler rejects a proje
 JavaScript bundle step. `robocopy` a copy instead (include `node_modules`; exclude nothing else):
 
 ```powershell
-$src = "D:\spideyy\Software Development\wardrobe-os\apps\mobile"
+$src = "D:\path\to\Thwear"
 # Full paths: a bare "android" would also skip the android folders inside node_modules.
 robocopy $src C:\thwear /MIR /XD "$src\android" "$src\ios"
 cd C:\thwear
@@ -85,14 +85,13 @@ cmd /c rmdir /s /q "\\?\C:\thwear\RelWithDebInfo"
 ## Requirements
 
 - JDK 17 (`java -version`)
-- Android SDK with platform 36, build-tools 36, NDK 27 and accepted licenses
+- Android SDK with platform 37, build-tools 37, NDK 27 and accepted licenses
   (`%LOCALAPPDATA%\Android\Sdk`, exported as `ANDROID_HOME`)
 - Dependencies already installed (`npm ci`)
 
 ## Release APK (installable)
 
 ```bash
-cd apps/mobile
 npx expo prebuild --platform android --no-install   # writes android/ from app.json
 cd android
 ./gradlew assembleRelease                           # gradlew.bat on Windows
@@ -117,8 +116,9 @@ for distribution. Check any APK before publishing; the certificate must not read
 apksigner verify --print-certs app-release.apk
 ```
 
-The published 1.0.0 APK is debug-signed. Android will not install a differently signed update over it,
-so anyone on 1.0.0 must **back up in Profile, uninstall, install the new build, then restore**.
+Every APK published so far, 1.0.0 to 1.4.1, is debug-signed, so each installs over the one before. Back up
+first and do not uninstall. Android will not install the first build signed with your own key over them: only
+then must people **back up in Profile, uninstall, install the new build, then restore**.
 
 Install over USB with debugging enabled:
 

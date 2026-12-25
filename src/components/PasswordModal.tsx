@@ -30,7 +30,7 @@ export function PasswordModal({
     ? null
     : first && first.length < PASSWORD_MIN
       ? `Use at least ${PASSWORD_MIN} characters.`
-      : first !== second
+      : first && first !== second
         ? 'The two entries differ.'
         : null;
 

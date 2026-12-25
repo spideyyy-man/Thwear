@@ -136,7 +136,7 @@ export default function SearchScreen() {
               Type part of a name, a colour, a brand, a category, or an outfit’s name or notes.
             </AppText>
             <View style={{ flexDirection: 'row', gap: spacing.sm }}>
-              <Button title="Browse the closet" variant="secondary" onPress={() => router.push('/closet')} style={{ flex: 1 }} />
+              <Button title="Browse the closet" variant="secondary" onPress={() => router.dismissTo('/closet')} style={{ flex: 1 }} />
             </View>
           </Card>
         ) : empty ? (

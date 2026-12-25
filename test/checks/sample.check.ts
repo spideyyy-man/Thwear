@@ -73,6 +73,35 @@ export default async function (check: Check) {
     assert.match(screen, /if \(await hasSample\(db\)\) await clearSample\(repos\);\s+return addFromBackup\(/);
   });
 
+  await check('sample: what is left after its clothes or its outfits were deleted by hand is still found and taken out', async () => {
+    for (const outfitsToo of [false, true]) {
+      const w = await device();
+      await addSample(w, photo, TODAY);
+      await w.garments.removeMany(SAMPLE_GARMENTS.map(([key]) => `sample-${key}`));
+      if (outfitsToo) for (const id of ['weekend', 'office', 'evening', 'cold']) await w.outfits.removeWithImage(`sample-${id}`);
+      // A day of the user's own with nothing left on it, and one that only shares the note.
+      await w.db.runAsync("INSERT INTO wear_log (id, date, outfit_name, note, created_at) VALUES ('a', '2026-05-01', 'Weekend', NULL, ?), ('b', '2026-05-02', 'Mine', 'Sample', ?)", [LATER, LATER]);
+      assert.equal(await hasSample(w.db), true);
+      await removeSample(w);
+      assert.equal(await hasSample(w.db), false);
+      assert.deepEqual((await w.planner.history(-1)).map((x) => x.id).sort(), ['a', 'b']);
+      assert.equal((await w.planner.upcoming('2026-01-01', 50)).length, 0);
+    }
+  });
+
+  await check('sample: after a restore renamed its photos, a starred piece goes only if it still has its own picture', async () => {
+    const w = await device();
+    await addSample(w, photo, TODAY);
+    for (const [id, path] of [['sample-skirt-black', '/r/assets-1.png'], ['sample-dress-maroon', '/r/assets-2.png']] as const) {
+      await w.garments.setFavorite(id, true, LATER);
+      await w.db.runAsync('UPDATE garments SET image_path = ? WHERE id = ?', [path, id]);
+    }
+    const removed = await removeSample(w, async (key, path) => key === 'skirt-black' && path === '/r/assets-1.png');
+    assert.ok(removed.includes('/r/assets-1.png') && !removed.includes('/r/assets-2.png'));
+    assert.equal(await w.garments.getById('sample-skirt-black'), null);
+    assert.ok(await w.garments.getById('sample-dress-maroon'));
+  });
+
   await check('sample: a plan or a day the user made with a sample outfit stays', async () => {
     const w = await device();
     await addSample(w, photo, TODAY);

@@ -275,8 +275,8 @@ export class GarmentRepository {
     await this.db.runAsync('UPDATE garments SET favorite = ?, updated_at = ? WHERE id = ?', [favorite ? 1 : 0, updatedAt, id]);
   }
 
-  /** In the wash: unavailable until marked available again. All or nothing. */
-  async setLaundryMany(ids: string[], updatedAt: string): Promise<void> {
+  /** In the wash since `since`: unavailable until marked available again. All or nothing. */
+  async setLaundryMany(ids: string[], updatedAt: string, since = updatedAt): Promise<void> {
     await this.db.withTransactionAsync(async () => {
       for (const id of ids) {
         await this.db.runAsync(
@@ -285,7 +285,7 @@ export class GarmentRepository {
                   laundry_since = CASE WHEN in_laundry = 1 THEN laundry_since ELSE ? END,
                   updated_at = ?
             WHERE id = ?`,
-          [updatedAt, updatedAt, id],
+          [since, updatedAt, id],
         );
       }
     });
@@ -492,11 +492,12 @@ export class GarmentRepository {
     return row?.n ?? 0;
   }
 
+  /** Clothes without a category are counted together, with a null category. */
   async countByMacro(): Promise<MacroCount[]> {
     return this.db.getAllAsync<MacroCount>(
       `SELECT c.macro_category_id AS macro_category_id, c.parent_category AS parent_category, COUNT(*) AS n
          FROM garments g
-         JOIN garment_classes c ON c.id = g.class_id
+         LEFT JOIN garment_classes c ON c.id = g.class_id
         WHERE g.retired_at IS NULL
         GROUP BY c.macro_category_id, c.parent_category
         ORDER BY n DESC`,

@@ -78,10 +78,10 @@ export default function DeclutterScreen() {
               </View>
             </Pressable>
             <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm }}>
-              <Chip label="Keep" onPress={() => change(() => garments.setAttributes(g.id, { kept_at: toDateKey(new Date()) }))} />
-              <Chip label="Donate" onPress={() => retire(g, 'Donated')} />
-              <Chip label="Sell" onPress={() => retire(g, 'Sold')} />
-              <Chip label="Discard" onPress={() => retire(g, 'Discarded')} />
+              <Chip label="Keep for 6 months" accessibilityLabel={`Keep ${garmentLabel(g)} for 6 months`} onPress={() => change(() => garments.setAttributes(g.id, { kept_at: toDateKey(new Date()) }))} />
+              <Chip label="Donate" accessibilityLabel={`Donate ${garmentLabel(g)}`} onPress={() => retire(g, 'Donated')} />
+              <Chip label="Sell" accessibilityLabel={`Sell ${garmentLabel(g)}`} onPress={() => retire(g, 'Sold')} />
+              <Chip label="Discard" accessibilityLabel={`Discard ${garmentLabel(g)}`} onPress={() => retire(g, 'Discarded')} />
             </View>
           </Card>
         )}

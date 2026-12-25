@@ -194,7 +194,7 @@ export default function ImportQueueScreen() {
           }
           action={
             <View style={{ gap: spacing.sm }}>
-              <Button title="Go to closet" onPress={() => router.replace('/closet')} />
+              <Button title="Go to closet" onPress={() => router.dismissTo('/closet')} />
               <Button title="Add more photos" variant="secondary" onPress={() => router.replace('/ingest')} />
             </View>
           }

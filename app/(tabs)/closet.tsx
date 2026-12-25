@@ -1,5 +1,5 @@
 import React, { memo, useCallback, useEffect, useRef, useState } from 'react';
-import { BackHandler, FlatList, KeyboardAvoidingView, View } from 'react-native';
+import { BackHandler, FlatList, KeyboardAvoidingView, ScrollView, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect, useRouter, useScrollToTop } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -112,6 +112,21 @@ export default function ClosetScreen() {
       reload();
     }, 'Nothing was changed');
 
+  function applyBulk(field: BulkField) {
+    const ids = chosen;
+    void bulk(async () => {
+      const before: { id: string; value: string }[] = [];
+      for (const id of ids) before.push({ id, value: (await garments.getAttributes(id))[field] ?? '' });
+      await garments.setAttributesMany(ids, { [field]: bulkValue }, nowIso());
+      undo.offer({
+        message: `Set ${field} for ${ids.length} garment${ids.length === 1 ? '' : 's'}`,
+        undo: async () => {
+          for (const { id, value } of before) await garments.setAttributes(id, { [field]: value }, nowIso());
+        },
+      });
+    });
+  }
+
   function deleteChosen() {
     const ids = chosen;
     confirmDestructive(
@@ -187,13 +202,13 @@ export default function ClosetScreen() {
       />
 
       {error ? (
-        <View style={{ padding: spacing.lg }}>
+        <ScrollView contentContainerStyle={{ padding: spacing.lg }}>
           <LoadError message={error} onRetry={reload} />
-        </View>
+        </ScrollView>
       ) : !data ? (
         <GridSkeleton />
       ) : items.length === 0 ? (
-        <View style={{ padding: spacing.lg }}>
+        <ScrollView keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" contentContainerStyle={{ padding: spacing.lg }}>
           <EmptyState
             icon="shirt-outline"
             title={filtersActive ? 'Nothing matches' : 'Your closet is empty'}
@@ -209,7 +224,7 @@ export default function ClosetScreen() {
               )
             }
           />
-        </View>
+        </ScrollView>
       ) : (
         <FlatList
           ref={list}
@@ -274,7 +289,7 @@ export default function ClosetScreen() {
                 <Button
                   title="Apply"
                   disabled={!bulkValue.trim() || busy}
-                  onPress={() => void bulk(() => garments.setAttributesMany(chosen, { [bulkField]: bulkValue }, nowIso()))}
+                  onPress={() => applyBulk(bulkField)}
                   style={{ flex: 1 }}
                 />
                 <Button title="Back" variant="secondary" onPress={() => setBulkField(null)} style={{ flex: 1 }} />
@@ -289,9 +304,9 @@ export default function ClosetScreen() {
                 <Chip label="To laundry" onPress={() => void bulk(() => garments.setLaundryMany(chosen, nowIso()))} />
               </View>
               <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm }}>
-                <Button title="Available" variant="secondary" disabled={busy} onPress={() => void bulk(() => garments.setAvailableMany(chosen, true, nowIso()))} style={{ flex: 1 }} />
-                <Button title="Unavailable" variant="secondary" disabled={busy} onPress={() => void bulk(() => garments.setAvailableMany(chosen, false, nowIso()))} style={{ flex: 1 }} />
-                <Button title="Delete" variant="danger" disabled={busy} onPress={deleteChosen} style={{ flex: 1 }} />
+                <Button title="Available" variant="secondary" disabled={busy} onPress={() => void bulk(() => garments.setAvailableMany(chosen, true, nowIso()))} style={{ flexGrow: 1 }} />
+                <Button title="Unavailable" variant="secondary" disabled={busy} onPress={() => void bulk(() => garments.setAvailableMany(chosen, false, nowIso()))} style={{ flexGrow: 1 }} />
+                <Button title="Delete" variant="danger" disabled={busy} onPress={deleteChosen} style={{ flexGrow: 1 }} />
               </View>
             </>
           )}

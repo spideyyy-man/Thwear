@@ -9,6 +9,8 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { AppText, Button } from '../../src/components/ui';
 import { radius, spacing, useTheme } from '../../src/theme';
 import { pushCapturedPhotos, type CapturedPhoto } from '../../src/features/ingestion/cameraBuffer';
+import { dropShots, keepShots } from '../../src/features/ingestion/pendingShots';
+import { useDb } from '../../src/providers/DatabaseProvider';
 
 /**
  * Full-screen integrated camera. Live preview -> capture -> review (retake / use)
@@ -18,6 +20,7 @@ import { pushCapturedPhotos, type CapturedPhoto } from '../../src/features/inges
 export default function CameraScreen() {
   const t = useTheme();
   const router = useRouter();
+  const { db } = useDb();
   const [permission, requestPermission, checkPermission] = useCameraPermissions();
   const cameraRef = useRef<CameraView>(null);
   const [facing, setFacing] = useState<CameraType>('back');
@@ -104,6 +107,8 @@ export default function CameraScreen() {
   function useShot() {
     if (!review) return;
     setSession((prev) => [...prev, review]);
+    // Offered again on the next start if Android closes the app before the import.
+    keepShots(db, [review]).catch((e) => console.warn('Could not note the photo', e));
     setReview(null);
   }
 
@@ -123,7 +128,14 @@ export default function CameraScreen() {
     }
     Alert.alert('Discard captures?', `You have ${session.length} photo${session.length === 1 ? '' : 's'} not yet added.`, [
       { text: 'Keep capturing', style: 'cancel' },
-      { text: 'Discard', style: 'destructive', onPress: () => router.back() },
+      {
+        text: 'Discard',
+        style: 'destructive',
+        onPress: () => {
+          dropShots(db, session.map((p) => p.uri)).catch((e) => console.warn('Could not forget the photos', e));
+          router.back();
+        },
+      },
     ]);
   }
 
